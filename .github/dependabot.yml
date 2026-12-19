@@ -1,0 +1,14 @@
+version: 2
+
+updates:
+    - package-ecosystem: bun
+      directories:
+          - "/" # .github/workflows
+      schedule:
+          interval: weekly
+      groups:
+          github-actions:
+              patterns:
+                  - "*"
+      commit-message:
+          prefix: "[ci]"
