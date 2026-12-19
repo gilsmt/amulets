@@ -1,6 +1,16 @@
 # amulets
 
-Amulets is a minimal terminal user interface (TUI) for exploring and managing starred repositories.
+amulets is a minimal terminal user interface (TUI) for browsing, cloning, opening, and removing your GitHub starred repositories.
+
+## Features
+
+- **Built for big star lists**: scroll and filter across thousands of starred repositories without lag.
+- **Fast startup**: caches your star list locally for an hour so reopening amulets feels instant, and new stars stream in as they load.
+- **Easy sign-in**: automatically picks up your GitHub CLI session or `GITHUB_TOKEN`, and keeps any token you add in your OS keychain.
+- **One key to clone or clean up**: press `Enter` or `Space` to clone a repo into `~/Downloads` (or any folder you pick). Press it again on a cloned repo to delete it after confirming.
+- **Opens in your editor**: press `e` on any cloned repo to jump straight into Zed, VS Code, Cursor, Neovim, or whatever editor you use.
+- **Safe by default**: won't overwrite or delete unrelated folders, keeps your clone directory tidy, and never saves tokens into git remotes.
+- **Works in scripts**: pass `--print` or `--json` to pipe your starred repos into `fzf`, `jq`, or your own tools.
 
 ## Install
 
