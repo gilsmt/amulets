@@ -66,12 +66,3 @@ amulets --logout         # Remove stored Keychain token
 | `r`              | Refresh stars from GitHub                                                         |
 | `a`              | Authentication menu                                                               |
 | `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                        |
-
-## Releasing
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-GitHub Actions cross-compiles macOS/Linux (`arm64` and `x64`) release tarballs with `LICENSE-FFMPEG` / `FFMPEG-SOURCE.md` and `checksums.txt`.
