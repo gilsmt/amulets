@@ -10,11 +10,7 @@ Requires `git`.
 curl -fsSL https://raw.githubusercontent.com/gilsmt/amulets/master/install.sh | sh
 ```
 
-_(Installs to `~/.local/bin/amulets`. Override with `AMULETS_INSTALL_DIR` or pin a version with `AMULETS_VERSION=v0.1.0`.)_
-
 ### Build from source
-
-Requires [Bun](https://bun.com) `>=1.5.0` and `git`:
 
 ```bash
 bun install
