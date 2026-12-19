@@ -1,0 +1,21 @@
+{
+    "name": "amulets",
+    "private": true,
+    "type": "module",
+    "packageManager": "bun@1.5.0",
+    "scripts": {
+        "type-check": "bun check",
+        "format": "bun fmt",
+        "lint": "bun lint",
+        "test": "bun test"
+    },
+    "devDependencies": {
+        "@types/bun": "latest"
+    },
+    "peerDependencies": {
+        "typescript": "^7"
+    },
+    "engines": {
+        "node": ">=26.x"
+    }
+}
