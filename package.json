@@ -2,8 +2,13 @@
     "name": "amulets",
     "private": true,
     "type": "module",
+    "bin": {
+        "amulets": "./src/index.ts"
+    },
     "packageManager": "bun@1.5.0",
     "scripts": {
+        "start": "bun run src/index.ts",
+        "build": "bun run scripts/build.ts",
         "type-check": "bun check",
         "format": "bun fmt",
         "lint": "bun lint",
@@ -17,5 +22,8 @@
     },
     "engines": {
         "node": ">=26.x"
+    },
+    "dependencies": {
+        "@opentui/core": "^0.9.19"
     }
 }
