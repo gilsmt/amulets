@@ -1,26 +1,26 @@
 # amulets
 
-amulets is a minimal terminal user interface (TUI) for browsing, cloning, opening, and removing your GitHub starred repositories.
+amulets is a minimal terminal user interface (TUI) for browsing, cloning, opening, and removing your GitHub starred projects.
 
 ## Features
 
 - **Built for big star lists**: scroll and filter across thousands of starred repositories without lag.
 - **Instant startup**: remembers your stars locally so reopening amulets feels immediate, and streams updates in as they load.
 - **Effortless sign-in**: works right away with your existing GitHub login, or save a token securely in your system keychain.
-- **One key to clone or remove**: clone any starred repo with a single keypress, and remove it just as easily with confirmation.
+- **One tap to clone or remove**: clone any starred repo with a single keypress, and remove it just as easily with confirmation.
 - **Opens in your editor**: jump straight from a cloned repo into Zed, VS Code, Cursor, Neovim, or your preferred editor.
 - **Safe by default**: won't touch unrelated folders and never leaves your credentials lying around in git repos.
 - **Script-friendly**: output your star list cleanly for piping into other tools.
 
 ## Install
 
-Requires `git`.
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gilsmt/amulets/master/install.sh | sh
 ```
 
-_(Installs to `~/.local/bin/amulets`. Override with `AMULETS_INSTALL_DIR` or pin a version with `AMULETS_VERSION=v0.1.0`.)_
+Amulets requires `git`.
+
+_(Installs to `~/.local/bin/amulets`. Override with `AMULETS_INSTALL_DIR`. Alternatively, pin a version with `AMULETS_VERSION=v0.1.0`.)_
 
 ### Build from source
 
@@ -50,7 +50,7 @@ To save a token to your OS Keychain:
 amulets --login
 ```
 
-_(Optional: set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow instead of a PAT.)_
+_(Optionally set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow instead of a PAT.)_
 
 ## Usage
 
