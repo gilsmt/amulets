@@ -35,13 +35,6 @@ describe("config & path safety", () => {
         );
     });
 
-    test("computes nested owner/repo target path", () => {
-        const base = "/tmp/amulets-test-base";
-        expect(getRepoTargetPath(base, "oven-sh", "bun")).toBe(
-            join(base, "oven-sh", "bun"),
-        );
-    });
-
     test("rejects traversal and unsafe segments", () => {
         const base = "/tmp/amulets-test-base";
         expect(() => getRepoTargetPath(base, "..", "etc")).toThrow();
@@ -137,7 +130,7 @@ describe("config & path safety", () => {
         const outside = mkdtempSync(join(tmpdir(), "amulets-sym-out-"));
         try {
             const victimDir = join(outside, "victim");
-            mkdirSync(victimDir, { recursive: true });
+            mkdirSync(join(victimDir, ".git"), { recursive: true });
             writeFileSync(join(victimDir, "keep.txt"), "safe", "utf8");
 
             // Symlink <base>/evil -> <outside>

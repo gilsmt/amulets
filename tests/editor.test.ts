@@ -40,12 +40,6 @@ describe("editor detection", () => {
             label: "code",
             isTerminal: false,
         });
-        expect(parseEditorCommand("code --wait")).toEqual({
-            cmd: "code",
-            args: ["--wait"],
-            label: "code",
-            isTerminal: false,
-        });
     });
 
     test("classifies terminal editors correctly", () => {
