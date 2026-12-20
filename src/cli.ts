@@ -1,0 +1,840 @@
+import { parseArgs as parseNodeArgs } from "node:util";
+import {
+    authenticateAndSaveToken,
+    deleteKeychainToken,
+    pollDeviceToken,
+    readSecretLine,
+    requestDeviceCode,
+    resolveAuthSession,
+    resolveClientId,
+} from "./auth.ts";
+import { isCacheFresh, loadStarCache, saveStarCache } from "./cache.ts";
+import {
+    expandPath,
+    formatShortPath,
+    loadConfig,
+    saveConfig,
+} from "./config.ts";
+import { filterRepos } from "./filter.ts";
+import {
+    cloneRepo,
+    deleteLocalRepo,
+    findLocalRepoPath,
+    safeRepoTargetPath,
+    scanLocalRepos,
+} from "./git.ts";
+import { fetchAllStarredRepos, getRepoWebUrl } from "./github.ts";
+import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
+import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
+
+export const VERSION = "0.4.0";
+
+export const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
+
+Usage:
+  amulets [options]
+  amulets <command> [args] [options]
+
+Commands:
+  clone <owner/repo>  Clone a starred repo (no-op if already local)
+  path <owner/repo>   Print local path of a cloned repo
+  rm <owner/repo>     Delete a local git clone (requires --yes)
+
+Options:
+  --dir <path>        Set and persist default clone directory
+  --refresh           Force full refresh from GitHub (ignore cache)
+  --print             Print starred owner/repo lines to stdout
+  --json              Output JSON to stdout (with --print/--history/commands)
+  --filter <query>    Filter --print/--json results by name, language, or description
+  --local             Limit --print/--json output to locally cloned repos
+  --login             Authenticate with GitHub and save to OS Keychain
+  --token-stdin       Read PAT from stdin (use with --login)
+  --logout            Remove stored Keychain token
+  --history           Print recently cloned or interacted-with projects
+  --version, -v       Show version
+  --help, -h          Show this help
+
+Auth order:
+  1. GITHUB_TOKEN or GH_TOKEN environment variable (headless-friendly)
+  2. OS Keychain (via --login)
+  3. gh auth token (GitHub CLI)
+
+Examples:
+  amulets
+  amulets --print --filter "zig cli"
+  amulets --json --local
+  amulets --history --json
+  amulets --dir ~/code
+  printf '%s' "$GITHUB_TOKEN" | amulets --login --token-stdin
+  amulets clone trycompai/comp
+  amulets clone --help
+
+Keybindings (TUI):
+  ↑/↓, j/k            Move selection (g/G top/bottom, PgUp/PgDn page)
+  ↵ / Space           Clone repo, or delete with confirmation if already local
+  e                   Open local repo in primary editor
+  o                   Open repo on GitHub in primary browser
+  /                   Filter repositories
+  c                   Configure clone directory
+  p                   Toggle clone protocol (https/ssh)
+  r                   Refresh stars from GitHub
+  a                   Authentication menu
+  q / Esc             Quit (Esc clears active filter first)
+`;
+
+const CLONE_HELP = `amulets clone — clone a starred GitHub repository
+
+Usage:
+  amulets clone <owner/repo> [options]
+
+Options:
+  --dir <path>    Clone into <path> for this run only (does not change config)
+  --ssh           Use SSH URL for this run
+  --https         Use HTTPS URL for this run
+  --shallow       Clone with --depth 1
+  --refresh       Force refresh of starred repositories from GitHub
+  --dry-run       Show what would happen without cloning
+  --json          Output structured JSON to stdout
+  --help, -h      Show this help
+
+Examples:
+  amulets clone trycompai/comp
+  amulets clone trycompai/comp --dir ~/code --shallow
+  amulets clone trycompai/comp --dry-run --json
+  cd "$(amulets clone trycompai/comp)"
+`;
+
+const PATH_HELP = `amulets path — print local path of a cloned repository
+
+Usage:
+  amulets path <owner/repo> [options]
+
+Options:
+  --dir <path>    Search <path> for this run only (does not change config)
+  --json          Output structured JSON to stdout
+  --help, -h      Show this help
+
+Examples:
+  amulets path trycompai/comp
+  amulets path trycompai/comp --dir ~/code --json
+  cd "$(amulets path trycompai/comp)"
+`;
+
+const RM_HELP = `amulets rm — delete a locally cloned git repository
+
+Usage:
+  amulets rm <owner/repo> [options]
+
+Options:
+  --dir <path>    Search <path> for this run only (does not change config)
+  --yes, -y       Confirm deletion (required to actually remove files)
+  --dry-run       Show the exact path that would be deleted
+  --json          Output structured JSON to stdout
+  --help, -h      Show this help
+
+Examples:
+  amulets rm trycompai/comp --dry-run
+  amulets rm trycompai/comp --yes
+  amulets rm trycompai/comp --dir ~/code --yes --json
+`;
+
+export interface TuiLaunchOptions {
+    config: AppConfig;
+    initialSession: AuthSession | null;
+    initialRepos: StarredRepo[];
+    refreshOnStart: boolean;
+}
+
+export interface CliDeps {
+    loadConfig: typeof loadConfig;
+    saveConfig: typeof saveConfig;
+    resolveAuthSession: typeof resolveAuthSession;
+    loadStarCache: typeof loadStarCache;
+    saveStarCache: typeof saveStarCache;
+    fetchAllStarredRepos: typeof fetchAllStarredRepos;
+    findLocalRepoPath: typeof findLocalRepoPath;
+    scanLocalRepos: typeof scanLocalRepos;
+    cloneRepo: typeof cloneRepo;
+    deleteLocalRepo: typeof deleteLocalRepo;
+    loadHistory: typeof loadHistory;
+    recordHistory: typeof recordHistory;
+    deleteKeychainToken: typeof deleteKeychainToken;
+    authenticateAndSaveToken: typeof authenticateAndSaveToken;
+    resolveClientId: typeof resolveClientId;
+    requestDeviceCode: typeof requestDeviceCode;
+    pollDeviceToken: typeof pollDeviceToken;
+    readSecretLine: typeof readSecretLine;
+    readStdin: () => Promise<string>;
+    isStdinTTY: boolean;
+    isStdoutTTY: boolean;
+    writeStdout: (text: string) => void;
+    writeStderr: (text: string) => void;
+    launchTui: (opts: TuiLaunchOptions) => Promise<void>;
+}
+
+export const defaultCliDeps: CliDeps = {
+    loadConfig,
+    saveConfig,
+    resolveAuthSession,
+    loadStarCache,
+    saveStarCache,
+    fetchAllStarredRepos,
+    findLocalRepoPath,
+    scanLocalRepos,
+    cloneRepo,
+    deleteLocalRepo,
+    loadHistory,
+    recordHistory,
+    deleteKeychainToken,
+    authenticateAndSaveToken,
+    resolveClientId,
+    requestDeviceCode,
+    pollDeviceToken,
+    readSecretLine,
+    readStdin: () => Bun.stdin.text(),
+    get isStdinTTY() {
+        return Boolean(process.stdin.isTTY);
+    },
+    get isStdoutTTY() {
+        return Boolean(process.stdout.isTTY);
+    },
+    writeStdout: (text) => {
+        process.stdout.write(text);
+    },
+    writeStderr: (text) => {
+        process.stderr.write(text);
+    },
+    launchTui: async () => {
+        throw new Error("TUI launcher not configured.");
+    },
+};
+
+function writeJson(deps: CliDeps, payload: unknown): void {
+    deps.writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
+}
+
+function hasControlOrWhitespace(str: string): boolean {
+    for (let i = 0; i < str.length; i++) {
+        const code = str.charCodeAt(i);
+        if (code <= 0x20 || code === 0x7f) return true;
+    }
+    return false;
+}
+
+function requireSingleRepoArg(
+    positionals: string[],
+    command: "clone" | "path" | "rm",
+    example: string,
+): { owner: string; name: string; fullName: string } {
+    if (positionals.length !== 1 || !positionals[0]) {
+        throw new Error(
+            `Expected one <owner/repo> argument.\n  Example: ${example}`,
+        );
+    }
+    return parseRepoSlug(positionals[0], command);
+}
+
+function missingValueError(flag: string, example: string): Error {
+    return new Error(`Missing value for ${flag}. Example: ${example}`);
+}
+
+function unauthenticatedError(): Error {
+    return new Error(
+        "Not authenticated. Run `amulets --login`, run `gh auth login`, or set GITHUB_TOKEN / GH_TOKEN.",
+    );
+}
+
+function parseRepoSlug(
+    raw: string,
+    command: "clone" | "path" | "rm",
+): { owner: string; name: string; fullName: string } {
+    const trimmed = raw.trim();
+    const parts = trimmed.split("/");
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        throw new Error(
+            `Invalid repository "${raw}". Expected <owner/repo>.\n  Example: amulets ${command} trycompai/comp`,
+        );
+    }
+    const [owner, name] = parts;
+    // Reuse getRepoWebUrl to validate safe GitHub owner/repo path segments.
+    getRepoWebUrl({ owner, name });
+    return { owner, name, fullName: `${owner}/${name}` };
+}
+
+function parseDirFlag(
+    raw: string | undefined,
+    example: string,
+): string | undefined {
+    if (raw === undefined) return undefined;
+    if (raw.startsWith("-")) {
+        throw missingValueError("--dir", example);
+    }
+    return expandPath(raw);
+}
+
+function recordBestEffort(
+    deps: CliDeps,
+    repo: string,
+    action: "cloned" | "deleted",
+    path: string,
+): void {
+    try {
+        deps.recordHistory({ repo, action, path });
+    } catch {
+        // History tracking is best-effort and must never fail repo commands.
+    }
+}
+
+async function resolveStarredRepo(
+    deps: CliDeps,
+    session: AuthSession,
+    slug: string,
+    name: string,
+    refresh: boolean,
+): Promise<StarredRepo> {
+    const target = slug.toLowerCase();
+    const cached = refresh ? null : deps.loadStarCache(session.login);
+    const fromCache =
+        cached && isCacheFresh(cached)
+            ? cached.repos.find((r) => r.fullName.toLowerCase() === target)
+            : undefined;
+    if (fromCache) return fromCache;
+
+    const result = await deps.fetchAllStarredRepos({ token: session.token });
+    deps.saveStarCache(session.login, result.repos, result.totalCount);
+    const found = result.repos.find((r) => r.fullName.toLowerCase() === target);
+    if (!found) {
+        throw new Error(
+            `Repository not found in @${session.login}'s stars: ${slug}\n  Search stars: amulets --print --filter "${name}"`,
+        );
+    }
+    return found;
+}
+
+async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
+    const { values, positionals } = parseNodeArgs({
+        args: argv,
+        strict: true,
+        allowPositionals: true,
+        options: {
+            dir: { type: "string" },
+            ssh: { type: "boolean", default: false },
+            https: { type: "boolean", default: false },
+            shallow: { type: "boolean", default: false },
+            refresh: { type: "boolean", default: false },
+            "dry-run": { type: "boolean", default: false },
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+        },
+    });
+
+    if (values.help) {
+        deps.writeStdout(CLONE_HELP);
+        return 0;
+    }
+    if (values.ssh && values.https) {
+        throw new Error("Choose either --ssh or --https, not both.");
+    }
+    const slug = requireSingleRepoArg(
+        positionals,
+        "clone",
+        "amulets clone trycompai/comp",
+    );
+    const dirOverride = parseDirFlag(
+        values.dir,
+        "amulets clone trycompai/comp --dir ~/code",
+    );
+    const baseConfig = deps.loadConfig();
+    const config: AppConfig = {
+        ...baseConfig,
+        cloneDir: dirOverride ?? baseConfig.cloneDir,
+        protocol: values.ssh
+            ? "ssh"
+            : values.https
+              ? "https"
+              : baseConfig.protocol,
+        shallow: values.shallow || baseConfig.shallow,
+    };
+    const dryRun = values["dry-run"];
+
+    const existingPath = deps.findLocalRepoPath(config.cloneDir, slug);
+    if (existingPath) {
+        if (values.json) {
+            writeJson(deps, {
+                repo: slug.fullName,
+                path: existingPath,
+                alreadyCloned: true,
+                dryRun,
+            });
+        } else {
+            deps.writeStdout(`${existingPath}\n`);
+        }
+        return 0;
+    }
+
+    if (dryRun) {
+        const plannedPath = safeRepoTargetPath(config.cloneDir, slug);
+        if (!plannedPath) {
+            throw new Error(
+                `Refusing unsafe repository path: ${slug.fullName}`,
+            );
+        }
+        if (values.json) {
+            writeJson(deps, {
+                repo: slug.fullName,
+                path: plannedPath,
+                protocol: config.protocol,
+                shallow: config.shallow,
+                alreadyCloned: false,
+                dryRun: true,
+            });
+        } else {
+            deps.writeStdout(
+                `would clone ${slug.fullName} -> ${plannedPath} (${config.protocol}${config.shallow ? ", shallow" : ""})\n`,
+            );
+        }
+        return 0;
+    }
+
+    const session = await deps.resolveAuthSession();
+    if (!session) {
+        throw unauthenticatedError();
+    }
+
+    const repo = await resolveStarredRepo(
+        deps,
+        session,
+        slug.fullName,
+        slug.name,
+        values.refresh,
+    );
+    const clonedPath = await deps.cloneRepo(
+        repo,
+        config,
+        undefined,
+        session.token,
+    );
+    recordBestEffort(deps, repo.fullName, "cloned", clonedPath);
+
+    if (values.json) {
+        writeJson(deps, {
+            repo: repo.fullName,
+            path: clonedPath,
+            protocol: config.protocol,
+            shallow: config.shallow,
+            alreadyCloned: false,
+            dryRun: false,
+        });
+    } else {
+        deps.writeStdout(`${clonedPath}\n`);
+    }
+    return 0;
+}
+
+function runPathCommand(argv: string[], deps: CliDeps): number {
+    const { values, positionals } = parseNodeArgs({
+        args: argv,
+        strict: true,
+        allowPositionals: true,
+        options: {
+            dir: { type: "string" },
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+        },
+    });
+
+    if (values.help) {
+        deps.writeStdout(PATH_HELP);
+        return 0;
+    }
+    const slug = requireSingleRepoArg(
+        positionals,
+        "path",
+        "amulets path trycompai/comp",
+    );
+    const dirOverride = parseDirFlag(
+        values.dir,
+        "amulets path trycompai/comp --dir ~/code",
+    );
+    const cloneDir = dirOverride ?? deps.loadConfig().cloneDir;
+    const localPath = deps.findLocalRepoPath(cloneDir, slug);
+
+    if (!localPath) {
+        if (values.json) {
+            writeJson(deps, { repo: slug.fullName, path: null });
+        } else {
+            deps.writeStderr(
+                `amulets: Not cloned locally: ${slug.fullName}\n  Clone it: amulets clone ${slug.fullName}\n`,
+            );
+        }
+        return 1;
+    }
+
+    if (values.json) {
+        writeJson(deps, { repo: slug.fullName, path: localPath });
+    } else {
+        deps.writeStdout(`${localPath}\n`);
+    }
+    return 0;
+}
+
+async function runRmCommand(argv: string[], deps: CliDeps): Promise<number> {
+    const { values, positionals } = parseNodeArgs({
+        args: argv,
+        strict: true,
+        allowPositionals: true,
+        options: {
+            dir: { type: "string" },
+            yes: { type: "boolean", short: "y", default: false },
+            "dry-run": { type: "boolean", default: false },
+            json: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+        },
+    });
+
+    if (values.help) {
+        deps.writeStdout(RM_HELP);
+        return 0;
+    }
+    const slug = requireSingleRepoArg(
+        positionals,
+        "rm",
+        "amulets rm trycompai/comp --dry-run",
+    );
+    const dirOverride = parseDirFlag(
+        values.dir,
+        "amulets rm trycompai/comp --dir ~/code --yes",
+    );
+    const cloneDir = dirOverride ?? deps.loadConfig().cloneDir;
+    const localPath = deps.findLocalRepoPath(cloneDir, slug);
+    const dryRun = values["dry-run"];
+
+    if (!localPath) {
+        if (values.json) {
+            writeJson(deps, {
+                repo: slug.fullName,
+                path: null,
+                removed: false,
+                dryRun,
+            });
+        } else {
+            deps.writeStdout(`Not cloned locally: ${slug.fullName}\n`);
+        }
+        return 0;
+    }
+
+    if (dryRun) {
+        if (values.json) {
+            writeJson(deps, {
+                repo: slug.fullName,
+                path: localPath,
+                removed: false,
+                dryRun: true,
+            });
+        } else {
+            deps.writeStdout(`would remove ${localPath}\n`);
+        }
+        return 0;
+    }
+
+    if (!values.yes) {
+        throw new Error(
+            `Refusing to delete ${localPath} without --yes.\n  Preview: amulets rm ${slug.fullName} --dry-run\n  Delete:  amulets rm ${slug.fullName} --yes`,
+        );
+    }
+
+    const removed = await deps.deleteLocalRepo(cloneDir, localPath);
+    recordBestEffort(deps, slug.fullName, "deleted", removed);
+
+    if (values.json) {
+        writeJson(deps, {
+            repo: slug.fullName,
+            path: removed,
+            removed: true,
+            dryRun: false,
+        });
+    } else {
+        deps.writeStdout(`Removed ${removed}\n`);
+    }
+    return 0;
+}
+
+async function runLogin(deps: CliDeps, tokenStdin: boolean): Promise<void> {
+    let token: string;
+    if (tokenStdin) {
+        if (deps.isStdinTTY) {
+            throw new Error(
+                "--token-stdin requires piped input.\n  Example: printf '%s' \"$GITHUB_TOKEN\" | amulets --login --token-stdin",
+            );
+        }
+        const raw = await deps.readStdin();
+        if (raw.length > 4096) {
+            throw new Error(
+                "Token input on stdin exceeds 4 KiB limit. Pipe a single GitHub token.",
+            );
+        }
+        token = raw.trim();
+        if (!token) {
+            throw new Error("No token received on stdin.");
+        }
+        if (hasControlOrWhitespace(token)) {
+            throw new Error(
+                "Invalid token on stdin: expected a single token without whitespace or control characters.",
+            );
+        }
+    } else {
+        const config = deps.loadConfig();
+        const clientId = deps.resolveClientId(config.clientId);
+        if (clientId) {
+            const device = await deps.requestDeviceCode(clientId);
+            deps.writeStdout(`Open: ${device.verificationUri}\n`);
+            deps.writeStdout(`Code: ${device.userCode}\n`);
+            token = await deps.pollDeviceToken(clientId, device);
+        } else {
+            if (!deps.isStdinTTY) {
+                throw new Error(
+                    "Interactive login requires a TTY.\n  Pipe a token: printf '%s' \"$GITHUB_TOKEN\" | amulets --login --token-stdin\n  Or set GITHUB_TOKEN / GH_TOKEN in your environment.",
+                );
+            }
+            token = await deps.readSecretLine(
+                "Enter GitHub Personal Access Token:",
+            );
+            if (!token) {
+                throw new Error("No token provided.");
+            }
+        }
+    }
+
+    const session = await deps.authenticateAndSaveToken(token);
+    deps.writeStdout(
+        `Signed in as @${session.login} (stored in OS Keychain).\n`,
+    );
+}
+
+function validateTopLevelFlags(values: {
+    dir?: string;
+    refresh: boolean;
+    print: boolean;
+    json: boolean;
+    filter?: string;
+    local: boolean;
+    history: boolean;
+    login: boolean;
+    tokenStdin: boolean;
+    logout: boolean;
+}): void {
+    if (values.login && values.logout) {
+        throw new Error("Cannot combine --login and --logout.");
+    }
+    if (values.history && (values.login || values.logout || values.print)) {
+        throw new Error(
+            "Cannot combine --history with --login, --logout, or --print. Use `amulets --history --json` for JSON output.",
+        );
+    }
+    if ((values.login || values.logout) && (values.print || values.json)) {
+        throw new Error(
+            `Cannot combine ${values.login ? "--login" : "--logout"} with --print or --json.`,
+        );
+    }
+    if (values.tokenStdin && !values.login) {
+        throw new Error(
+            "--token-stdin requires --login.\n  Example: printf '%s' \"$GITHUB_TOKEN\" | amulets --login --token-stdin",
+        );
+    }
+    if (values.history && (values.filter !== undefined || values.local)) {
+        throw new Error("Cannot combine --history with --filter or --local.");
+    }
+    if (
+        (values.filter !== undefined || values.local) &&
+        !(values.print || values.json)
+    ) {
+        const flag = values.filter !== undefined ? "--filter" : "--local";
+        throw new Error(
+            `${flag} requires --print or --json.\n  Example: amulets --print ${values.filter !== undefined ? `--filter "${values.filter}"` : "--local"}`,
+        );
+    }
+    if (values.refresh && (values.history || values.login || values.logout)) {
+        throw new Error(
+            "Cannot combine --refresh with --history, --login, or --logout.",
+        );
+    }
+    if (
+        values.dir !== undefined &&
+        (values.history || values.login || values.logout)
+    ) {
+        throw new Error(
+            "Cannot combine --dir with --history, --login, or --logout.",
+        );
+    }
+}
+
+export async function runCli(
+    argv: string[],
+    deps: CliDeps = defaultCliDeps,
+): Promise<number> {
+    const first = argv[0];
+    if (first === "clone") return runCloneCommand(argv.slice(1), deps);
+    if (first === "path") return runPathCommand(argv.slice(1), deps);
+    if (first === "rm") return runRmCommand(argv.slice(1), deps);
+
+    const { values, positionals } = parseNodeArgs({
+        args: argv,
+        strict: true,
+        allowPositionals: true,
+        options: {
+            dir: { type: "string" },
+            refresh: { type: "boolean", default: false },
+            print: { type: "boolean", default: false },
+            json: { type: "boolean", default: false },
+            filter: { type: "string" },
+            local: { type: "boolean", default: false },
+            history: { type: "boolean", default: false },
+            login: { type: "boolean", default: false },
+            "token-stdin": { type: "boolean", default: false },
+            logout: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+            version: { type: "boolean", short: "v", default: false },
+        },
+    });
+
+    if (values.help) {
+        deps.writeStdout(TOP_LEVEL_HELP);
+        return 0;
+    }
+    if (values.version) {
+        deps.writeStdout(`${VERSION}\n`);
+        return 0;
+    }
+    if (positionals.length > 0) {
+        throw new Error(
+            `Unknown command "${positionals[0]}".\n  Commands: clone, path, rm\n  Run \`amulets --help\` for usage.`,
+        );
+    }
+
+    const dir = parseDirFlag(values.dir, "amulets --dir ~/code");
+    if (values.filter !== undefined && values.filter.startsWith("-")) {
+        throw missingValueError(
+            "--filter",
+            'amulets --print --filter "zig cli"',
+        );
+    }
+
+    validateTopLevelFlags({
+        dir,
+        refresh: values.refresh,
+        print: values.print,
+        json: values.json,
+        filter: values.filter,
+        local: values.local,
+        history: values.history,
+        login: values.login,
+        tokenStdin: values["token-stdin"],
+        logout: values.logout,
+    });
+
+    if (values.history) {
+        const entries = deps.loadHistory();
+        if (values.json) {
+            writeJson(deps, entries);
+        } else if (entries.length > 0) {
+            deps.writeStdout(`${entries.map(formatHistoryLine).join("\n")}\n`);
+        } else if (deps.isStdoutTTY) {
+            deps.writeStdout("No recent history yet.\n");
+        }
+        return 0;
+    }
+
+    if (values.logout) {
+        const removed = await deps.deleteKeychainToken();
+        deps.writeStdout(
+            removed
+                ? "Removed stored Keychain token.\n"
+                : "No stored Keychain token found.\n",
+        );
+        return 0;
+    }
+
+    if (values.login) {
+        await runLogin(deps, values["token-stdin"]);
+        return 0;
+    }
+
+    const config = deps.loadConfig();
+    if (dir !== undefined) {
+        config.cloneDir = dir;
+        deps.saveConfig(config);
+    }
+
+    const wantsStarOutput = values.print || values.json;
+    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY;
+
+    if (!wantsStarOutput && !isInteractive) {
+        if (dir !== undefined && !values.refresh) {
+            deps.writeStdout(
+                `Clone directory set to ${formatShortPath(dir)}.\n`,
+            );
+            return 0;
+        }
+        if (values.refresh) {
+            throw new Error(
+                "--refresh requires --print, --json, or an interactive TTY.\n  Example: amulets --print --refresh",
+            );
+        }
+        deps.writeStderr(
+            "amulets: Interactive TUI requires a TTY.\n  List stars:  amulets --print\n  JSON output: amulets --json\n  Clone repo:  amulets clone <owner/repo>\n  Help:        amulets --help\n",
+        );
+        return 1;
+    }
+
+    const session = await deps.resolveAuthSession();
+
+    if (wantsStarOutput) {
+        if (!session) {
+            throw unauthenticatedError();
+        }
+        const cached = values.refresh
+            ? null
+            : deps.loadStarCache(session.login);
+        let repos = cached && isCacheFresh(cached) ? cached.repos : null;
+        if (!repos) {
+            const result = await deps.fetchAllStarredRepos({
+                token: session.token,
+            });
+            deps.saveStarCache(session.login, result.repos, result.totalCount);
+            repos = result.repos;
+        }
+
+        const localMap =
+            values.json || values.local
+                ? deps.scanLocalRepos(config.cloneDir, repos)
+                : new Map<string, string>();
+        const filtered =
+            values.filter !== undefined
+                ? filterRepos(repos, values.filter).map((idx) => repos[idx]!)
+                : repos;
+        const output = values.local
+            ? filtered.filter((repo) => localMap.has(repo.fullName))
+            : filtered;
+
+        if (values.json) {
+            const enriched = output.map((repo) => ({
+                ...repo,
+                localPath: localMap.get(repo.fullName) ?? null,
+            }));
+            writeJson(deps, enriched);
+        } else if (output.length > 0) {
+            deps.writeStdout(`${output.map((r) => r.fullName).join("\n")}\n`);
+        }
+        return 0;
+    }
+
+    const cached =
+        session && !values.refresh ? deps.loadStarCache(session.login) : null;
+    await deps.launchTui({
+        config,
+        initialSession: session,
+        initialRepos: cached?.repos ?? [],
+        refreshOnStart: Boolean(session) && !isCacheFresh(cached),
+    });
+    return 0;
+}

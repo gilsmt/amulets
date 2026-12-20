@@ -60,13 +60,20 @@ _(Optionally set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow inst
 ## Usage
 
 ```bash
-amulets                  # Launch the TUI
-amulets --dir ~/code     # Set and persist the clone directory (default: ~/Downloads)
-amulets --refresh        # Force a fresh sync (cache TTL is 1 hour)
-amulets --print          # Print owner/repo lines to stdout (pipeable)
-amulets --json           # Print starred repos as JSON
-amulets --history        # Print recently cloned or interacted-with projects
-amulets --logout         # Remove stored Keychain token
+amulets                          # Launch the TUI
+amulets --dir ~/code             # Set and persist the clone directory (default: ~/Downloads)
+amulets --refresh                # Force a fresh sync (cache TTL is 1 hour)
+amulets --print                  # Print owner/repo lines to stdout (pipeable)
+amulets --print --filter "zig"   # Filter starred repos by name, language, or description
+amulets --json                   # Print starred repos as JSON (includes localPath)
+amulets --json --local           # List only locally cloned starred repos
+amulets --history                # Print recently cloned or interacted-with projects
+amulets --history --json         # Print recent history as JSON
+amulets clone owner/repo         # Clone a starred repo (no-op if already local)
+amulets path owner/repo          # Print local path of a cloned repo
+amulets rm owner/repo --dry-run  # Preview deletion path before removing
+amulets rm owner/repo --yes      # Delete a local git clone
+amulets --logout                 # Remove stored Keychain token
 ```
 
 ### Keybindings
