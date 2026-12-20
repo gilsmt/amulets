@@ -257,6 +257,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 openInBrowser: async () => {
                     instance.browserCount++;
                 },
+                recordHistory: () => [],
             },
         });
 

@@ -188,6 +188,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                 detectEditor: () => null,
                 openInEditor: async () => {},
                 openInBrowser: async () => {},
+                recordHistory: () => [],
                 readGhToken: () => {
                     const op: PendingOp<string | null> = {
                         deferred: deferred(),

@@ -65,6 +65,7 @@ amulets --dir ~/code     # Set and persist the clone directory (default: ~/Downl
 amulets --refresh        # Force a fresh sync (cache TTL is 1 hour)
 amulets --print          # Print owner/repo lines to stdout (pipeable)
 amulets --json           # Print starred repos as JSON
+amulets --history        # Print recently cloned or interacted-with projects
 amulets --logout         # Remove stored Keychain token
 ```
 

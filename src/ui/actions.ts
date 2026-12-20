@@ -17,6 +17,7 @@ import {
     scanLocalRepos,
 } from "../git.ts";
 import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
+import { recordHistory } from "../history.ts";
 import {
     detectEditor,
     openInBrowser,
@@ -24,7 +25,12 @@ import {
     type EditorCommand,
     type TerminalHooks,
 } from "../system.ts";
-import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
+import type {
+    AppConfig,
+    AuthSession,
+    HistoryAction,
+    StarredRepo,
+} from "../types.ts";
 import {
     getSelectedRepo,
     recomputeFilter,
@@ -52,6 +58,7 @@ export interface AmuletsDeps {
     detectEditor: () => EditorCommand | null;
     openInEditor: typeof openInEditor;
     openInBrowser: typeof openInBrowser;
+    recordHistory: typeof recordHistory;
 }
 
 export const defaultDeps: AmuletsDeps = {
@@ -73,6 +80,7 @@ export const defaultDeps: AmuletsDeps = {
     detectEditor: () => detectEditor(),
     openInEditor,
     openInBrowser,
+    recordHistory,
 };
 
 interface ActionsContext {
@@ -103,6 +111,18 @@ export function createUIActions(ctx: ActionsContext) {
             () => undefined,
         );
         return result;
+    }
+
+    function recordInteraction(
+        repo: string,
+        action: HistoryAction,
+        path?: string,
+    ): void {
+        try {
+            deps.recordHistory({ repo, action, path });
+        } catch {
+            // History tracking is best-effort and must never fail repo actions.
+        }
     }
 
     function setStatus(text: string, tone: StatusTone = "normal"): void {
@@ -315,6 +335,7 @@ export function createUIActions(ctx: ActionsContext) {
             ) {
                 state.localRepos.set(repo.fullName, clonedPath);
             }
+            recordInteraction(repo.fullName, "cloned", clonedPath);
             setStatus(
                 `Cloned ${repo.fullName} → ${formatShortPath(clonedPath)}`,
                 "ok",
@@ -368,6 +389,7 @@ export function createUIActions(ctx: ActionsContext) {
                     state.localRepos.delete(repo.fullName);
                 }
             }
+            recordInteraction(repo.fullName, "deleted", removed);
             setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
@@ -400,6 +422,7 @@ export function createUIActions(ctx: ActionsContext) {
         void deps
             .openInEditor(localPath, editor, ctx.terminalHooks)
             .then(() => {
+                recordInteraction(repo.fullName, "opened", localPath);
                 if (!state.destroyed) {
                     setStatus(
                         `Opened ${repo.fullName} in ${editor.label}.`,
@@ -431,6 +454,7 @@ export function createUIActions(ctx: ActionsContext) {
         void deps
             .openInBrowser(url)
             .then(() => {
+                recordInteraction(repo.fullName, "browser");
                 if (!state.destroyed) {
                     setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
                 }

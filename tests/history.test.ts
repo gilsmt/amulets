@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { getHistoryPath } from "../src/config.ts";
+import {
+    formatHistoryLine,
+    loadHistory,
+    MAX_HISTORY_ENTRIES,
+    recordHistory,
+} from "../src/history.ts";
+
+describe("history", () => {
+    const prevStateHome = process.env.XDG_STATE_HOME;
+    let stateHome = "";
+
+    beforeEach(() => {
+        stateHome = mkdtempSync(join(tmpdir(), "amulets-history-"));
+        process.env.XDG_STATE_HOME = stateHome;
+    });
+
+    afterEach(() => {
+        if (prevStateHome === undefined) {
+            delete process.env.XDG_STATE_HOME;
+        } else {
+            process.env.XDG_STATE_HOME = prevStateHome;
+        }
+        rmSync(stateHome, { recursive: true, force: true });
+    });
+
+    test("returns empty list when history file is missing or corrupt", () => {
+        expect(loadHistory()).toEqual([]);
+        const path = getHistoryPath();
+        mkdirSync(join(stateHome, "amulets"), { recursive: true });
+        writeFileSync(path, "{bad json", "utf8");
+        expect(loadHistory()).toEqual([]);
+    });
+
+    test("drops malformed entries on load", () => {
+        mkdirSync(join(stateHome, "amulets"), { recursive: true });
+        writeFileSync(
+            getHistoryPath(),
+            JSON.stringify({
+                version: 1,
+                entries: [
+                    {
+                        repo: "acme/widget",
+                        action: "cloned",
+                        at: "2026-12-20T18:00:00.000Z",
+                        path: "/tmp/widget",
+                    },
+                    {
+                        repo: "bad/action",
+                        action: "exploded",
+                        at: "2026-12-20T18:00:00.000Z",
+                    },
+                    {
+                        repo: "",
+                        action: "opened",
+                        at: "2026-12-20T18:00:00.000Z",
+                    },
+                    {
+                        repo: "bad/date",
+                        action: "browser",
+                        at: "not-a-date",
+                    },
+                ],
+            }),
+            "utf8",
+        );
+
+        expect(loadHistory()).toEqual([
+            {
+                repo: "acme/widget",
+                action: "cloned",
+                at: "2026-12-20T18:00:00.000Z",
+                path: "/tmp/widget",
+            },
+        ]);
+    });
+
+    test("prepends newest first, deduplicates case-insensitively, and caps entries", () => {
+        recordHistory({
+            repo: "Acme/Widget",
+            action: "cloned",
+            path: "/tmp/widget",
+            at: "2026-12-20T18:00:00.000Z",
+        });
+        recordHistory({
+            repo: "other/repo",
+            action: "browser",
+            at: "2026-12-20T18:01:00.000Z",
+        });
+        recordHistory({
+            repo: "acme/widget",
+            action: "opened",
+            path: "/tmp/widget",
+            at: "2026-12-20T18:02:00.000Z",
+        });
+
+        expect(loadHistory()).toEqual([
+            {
+                repo: "acme/widget",
+                action: "opened",
+                at: "2026-12-20T18:02:00.000Z",
+                path: "/tmp/widget",
+            },
+            {
+                repo: "other/repo",
+                action: "browser",
+                at: "2026-12-20T18:01:00.000Z",
+            },
+        ]);
+
+        for (let i = 0; i < MAX_HISTORY_ENTRIES + 5; i++) {
+            recordHistory({
+                repo: `org/repo-${i}`,
+                action: "browser",
+                at: "2026-12-20T19:00:00.000Z",
+            });
+        }
+        expect(loadHistory().length).toBe(MAX_HISTORY_ENTRIES);
+        expect(loadHistory()[0]?.repo).toBe(
+            `org/repo-${MAX_HISTORY_ENTRIES + 4}`,
+        );
+    });
+
+    test("formats history lines cleanly with short paths", () => {
+        const homeRepo = join(homedir(), "code", "comp");
+        expect(
+            formatHistoryLine({
+                repo: "trycompai/comp",
+                action: "opened",
+                at: "2026-12-20T18:42:15.123Z",
+                path: homeRepo,
+            }),
+        ).toBe("2026-12-20 18:42  opened   trycompai/comp  ~/code/comp");
+
+        expect(
+            formatHistoryLine({
+                repo: "acme/tool",
+                action: "browser",
+                at: "2026-12-20T18:42:15.123Z",
+            }),
+        ).toBe("2026-12-20 18:42  browser  acme/tool");
+    });
+});

@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { AppConfig } from "./types.ts";
 
 function xdgDir(
-    envVar: "XDG_CONFIG_HOME" | "XDG_CACHE_HOME",
+    envVar: "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME",
     fallbackDir: string,
 ): string {
     const xdg = process.env[envVar]?.trim();
@@ -22,6 +22,10 @@ export function getCacheDir(): string {
 export function getCachePath(login: string): string {
     const safeLogin = login.replace(/[^a-zA-Z0-9._-]/g, "_");
     return join(getCacheDir(), `stars-${safeLogin}.json`);
+}
+
+export function getHistoryPath(): string {
+    return join(xdgDir("XDG_STATE_HOME", ".local/state"), "history.json");
 }
 
 export function expandPath(input: string): string {

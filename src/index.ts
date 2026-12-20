@@ -13,9 +13,10 @@ import {
 import { isCacheFresh, loadStarCache, saveStarCache } from "./cache.ts";
 import { expandPath, loadConfig, saveConfig } from "./config.ts";
 import { fetchAllStarredRepos } from "./github.ts";
+import { formatHistoryLine, loadHistory } from "./history.ts";
 import { mountAmuletsUI } from "./ui/index.ts";
 
-const VERSION = "0.2.1";
+const VERSION = "0.3.0";
 
 const HELP = `amulets ${VERSION} — minimal TUI for GitHub starred repositories
 
@@ -27,6 +28,7 @@ Options:
   --refresh       Force full refresh from GitHub (ignore cache)
   --print         Print starred owner/repo lines to stdout and exit (pipeable)
   --json          Print starred repositories as JSON to stdout and exit
+  --history       Print recently cloned or interacted-with projects and exit
   --login         Authenticate with GitHub (Device Flow or PAT) and save to OS Keychain
   --logout        Remove stored Keychain token
   --version, -v   Show version
@@ -55,6 +57,7 @@ function parseArgs(argv: string[]) {
             refresh: { type: "boolean", default: false },
             print: { type: "boolean", default: false },
             json: { type: "boolean", default: false },
+            history: { type: "boolean", default: false },
             login: { type: "boolean", default: false },
             logout: { type: "boolean", default: false },
             help: { type: "boolean", short: "h", default: false },
@@ -71,6 +74,7 @@ function parseArgs(argv: string[]) {
         refresh: values.refresh,
         print: values.print,
         json: values.json,
+        history: values.history,
         login: values.login,
         logout: values.logout,
         help: values.help,
@@ -108,6 +112,19 @@ async function main(): Promise<void> {
     }
     if (args.version) {
         console.log(VERSION);
+        return;
+    }
+    if (args.history) {
+        const entries = loadHistory();
+        if (args.json) {
+            process.stdout.write(`${JSON.stringify(entries, null, 2)}\n`);
+        } else if (entries.length > 0) {
+            process.stdout.write(
+                `${entries.map(formatHistoryLine).join("\n")}\n`,
+            );
+        } else if (process.stdout.isTTY) {
+            console.log("No recent history yet.");
+        }
         return;
     }
     if (args.logout) {

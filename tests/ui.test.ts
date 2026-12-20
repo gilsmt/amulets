@@ -32,6 +32,7 @@ describe("amulets TUI", () => {
         const deletedCalls: string[] = [];
         const editorCalls: string[] = [];
         const browserCalls: string[] = [];
+        const historyCalls: string[] = [];
 
         try {
             const ui = mountAmuletsUI(setup.renderer, {
@@ -77,6 +78,10 @@ describe("amulets TUI", () => {
                     },
                     openInBrowser: async (url) => {
                         browserCalls.push(url);
+                    },
+                    recordHistory: (entry) => {
+                        historyCalls.push(`${entry.action}:${entry.repo}`);
+                        return [];
                     },
                 },
             });
@@ -141,6 +146,13 @@ describe("amulets TUI", () => {
             await setup.renderOnce();
             expect(deletedCalls).toEqual(["/tmp/amulets-ui-test/org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(1);
+            expect(historyCalls).toEqual([
+                "opened:org-0/repo-0",
+                "browser:org-0/repo-0",
+                "browser:org-1/repo-1",
+                "cloned:org-1/repo-1",
+                "deleted:org-1/repo-1",
+            ]);
 
             // Filter with '/'
             setup.mockInput.pressKey("/");
@@ -196,6 +208,7 @@ describe("amulets TUI", () => {
                     },
                     saveConfig: () => {},
                     readGhToken: async () => null,
+                    recordHistory: () => [],
                 },
             });
 
@@ -230,6 +243,7 @@ describe("amulets TUI", () => {
                     scanLocalRepos: () => new Map(),
                     saveConfig: () => {},
                     readGhToken: async () => null,
+                    recordHistory: () => [],
                 },
             });
 
@@ -308,6 +322,7 @@ describe("amulets TUI", () => {
                         }),
                     saveConfig: () => {},
                     readGhToken: async () => null,
+                    recordHistory: () => [],
                 },
             });
 
@@ -359,6 +374,7 @@ describe("amulets TUI", () => {
                     scanLocalRepos: () => new Map(),
                     saveConfig: () => {},
                     readGhToken: async () => null,
+                    recordHistory: () => [],
                 },
             });
 

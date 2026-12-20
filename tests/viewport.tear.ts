@@ -148,6 +148,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 detectEditor: () => null,
                 openInEditor: async () => {},
                 openInBrowser: async () => {},
+                recordHistory: () => [],
                 fetchStars: () =>
                     new Promise((resolve) => {
                         app.pendingSync = resolve;
