@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
-import { createCliRenderer } from "@opentui/core";
 import { defaultCliDeps, runCli, type TuiLaunchOptions } from "./cli.ts";
-import { mountAmuletsUI } from "./ui/index.ts";
 
 async function launchTui(opts: TuiLaunchOptions): Promise<void> {
+    const [{ createCliRenderer }, { mountAmuletsUI }] = await Promise.all([
+        import("@opentui/core"),
+        import("./ui/index.ts"),
+    ]);
     const renderer = await createCliRenderer({
         exitOnCtrlC: false,
         screenMode: "alternate-screen",
