@@ -213,12 +213,11 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     pendingSyncs.push(entry);
                     return d.promise;
                 },
-                scanLocalRepos: (cloneDir, repos) => {
+                discoverLocalRepos: (cloneDir) => {
                     const map = getDirMap(instance, cloneDir);
                     const result = new Map<string, string>();
-                    for (const r of repos) {
-                        const path = map.get(r.fullName);
-                        if (path) result.set(r.fullName, path);
+                    for (const [fullName, path] of map) {
+                        result.set(fullName.toLowerCase(), path);
                     }
                     return result;
                 },

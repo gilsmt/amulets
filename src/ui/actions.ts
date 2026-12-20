@@ -12,9 +12,10 @@ import { expandPath, formatShortPath, saveConfig } from "../config.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
+    discoverLocalRepos,
     findLocalRepoPath,
+    matchLocalRepos,
     safeRepoTargetPath,
-    scanLocalRepos,
 } from "../git.ts";
 import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
 import { recordHistory } from "../history.ts";
@@ -43,7 +44,7 @@ export interface AmuletsDeps {
     fetchStars: typeof fetchAllStarredRepos;
     cloneRepo: typeof cloneRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
-    scanLocalRepos: typeof scanLocalRepos;
+    discoverLocalRepos: typeof discoverLocalRepos;
     findLocalRepoPath: typeof findLocalRepoPath;
     saveConfig: typeof saveConfig;
     loadStarCache: typeof loadStarCache;
@@ -65,7 +66,7 @@ export const defaultDeps: AmuletsDeps = {
     fetchStars: fetchAllStarredRepos,
     cloneRepo,
     deleteLocalRepo,
-    scanLocalRepos,
+    discoverLocalRepos,
     findLocalRepoPath,
     saveConfig,
     loadStarCache,
@@ -161,8 +162,8 @@ export function createUIActions(ctx: ActionsContext) {
             const dirChanged = nextConfig.cloneDir !== state.config.cloneDir;
             state.config = nextConfig;
             if (dirChanged) {
-                state.localRepos = deps.scanLocalRepos(
-                    state.config.cloneDir,
+                state.localRepos = matchLocalRepos(
+                    deps.discoverLocalRepos(state.config.cloneDir),
                     state.repos,
                 );
             }
@@ -182,8 +183,8 @@ export function createUIActions(ctx: ActionsContext) {
         state.session = nextSession;
         const cached = deps.loadStarCache(nextSession.login);
         state.repos = cached ? [...cached.repos] : [];
-        state.localRepos = deps.scanLocalRepos(
-            state.config.cloneDir,
+        state.localRepos = matchLocalRepos(
+            deps.discoverLocalRepos(state.config.cloneDir),
             state.repos,
         );
         recomputeFilter(state, ctx.getListHeight());
@@ -211,6 +212,11 @@ export function createUIActions(ctx: ActionsContext) {
         // Keep cached rows visible during warm sync so partial pages do not shrink the list.
         const hadReposAtStart = state.repos.length > 0;
         const streamed: StarredRepo[] = [];
+        // Scan cloneDir once for a cold sync so multi-page streaming does not walk disk per page.
+        let coldScanDir = state.config.cloneDir;
+        let coldDiscovered = hadReposAtStart
+            ? null
+            : deps.discoverLocalRepos(coldScanDir);
         try {
             const result = await deps.fetchStars({
                 token: activeSession.token,
@@ -222,10 +228,30 @@ export function createUIActions(ctx: ActionsContext) {
                         total > 0 ? `${loaded}/${total}` : `${loaded}`;
                     if (!hadReposAtStart) {
                         state.repos = [...streamed];
-                        state.localRepos = deps.scanLocalRepos(
-                            state.config.cloneDir,
-                            state.repos,
-                        );
+                        if (state.config.cloneDir !== coldScanDir) {
+                            coldScanDir = state.config.cloneDir;
+                            coldDiscovered =
+                                deps.discoverLocalRepos(coldScanDir);
+                            state.localRepos = matchLocalRepos(
+                                coldDiscovered,
+                                state.repos,
+                            );
+                        } else if (coldDiscovered && coldDiscovered.size > 0) {
+                            for (const repo of pageRepos) {
+                                const localPath = coldDiscovered.get(
+                                    repo.fullName.toLowerCase(),
+                                );
+                                if (
+                                    localPath &&
+                                    !state.localRepos.has(repo.fullName)
+                                ) {
+                                    state.localRepos.set(
+                                        repo.fullName,
+                                        localPath,
+                                    );
+                                }
+                            }
+                        }
                         recomputeFilter(state, ctx.getListHeight(), true);
                     }
                     ctx.render();
@@ -234,8 +260,8 @@ export function createUIActions(ctx: ActionsContext) {
             if (isSyncStale()) return;
 
             state.repos = result.repos;
-            state.localRepos = deps.scanLocalRepos(
-                state.config.cloneDir,
+            state.localRepos = matchLocalRepos(
+                deps.discoverLocalRepos(state.config.cloneDir),
                 state.repos,
             );
             recomputeFilter(state, ctx.getListHeight(), true);

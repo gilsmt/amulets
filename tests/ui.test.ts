@@ -49,7 +49,7 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(3000),
                 refreshOnStart: false,
                 deps: {
-                    scanLocalRepos: () => new Map(local),
+                    discoverLocalRepos: () => new Map(local),
                     findLocalRepoPath: (_dir, repo) =>
                         local.get(`${repo.owner}/${repo.name}`) ?? null,
                     cloneRepo: async (repo) => {
@@ -190,7 +190,7 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(1),
                 refreshOnStart: false,
                 deps: {
-                    scanLocalRepos: () => new Map(),
+                    discoverLocalRepos: () => new Map(),
                     findLocalRepoPath: () => "/tmp/amulets-ui-test/repo-0",
                     cloneRepo: async () => {
                         cloneCount++;
@@ -230,7 +230,7 @@ describe("amulets TUI", () => {
                 initialRepos: [],
                 refreshOnStart: false,
                 deps: {
-                    scanLocalRepos: () => new Map(),
+                    discoverLocalRepos: () => new Map(),
                     saveConfig: () => {},
                     readGhToken: async () => null,
                     recordHistory: () => [],
@@ -296,7 +296,7 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(2),
                 refreshOnStart: false,
                 deps: {
-                    scanLocalRepos: () => new Map(local),
+                    discoverLocalRepos: () => new Map(local),
                     findLocalRepoPath: (_dir, repo) =>
                         local.get(`${repo.owner}/${repo.name}`) ?? null,
                     cloneRepo: async () => {
@@ -360,7 +360,7 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(100),
                 refreshOnStart: false,
                 deps: {
-                    scanLocalRepos: () => new Map(),
+                    discoverLocalRepos: () => new Map(),
                     saveConfig: () => {},
                     readGhToken: async () => null,
                     recordHistory: () => [],
@@ -391,6 +391,72 @@ describe("amulets TUI", () => {
             await setup.mockMouse.click(10, 4);
             await setup.renderOnce();
             expect(ui.getState().selectedIdx).toBe(baseOffset + 3);
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("cold multi-page sync discovers local repos once for streaming", async () => {
+        const setup = await createTestRenderer({ width: 90, height: 14 });
+        const pages = [makeRepos(2), makeRepos(2), makeRepos(2)];
+        // Give each page distinct repo names.
+        pages[1] = pages[1]!.map((r, i) => ({
+            ...r,
+            fullName: `org-1/repo-${i}`,
+            owner: "org-1",
+            name: `repo-${i}`,
+        }));
+        pages[2] = pages[2]!.map((r, i) => ({
+            ...r,
+            fullName: `org-2/repo-${i}`,
+            owner: "org-2",
+            name: `repo-${i}`,
+        }));
+        let discoverCalls = 0;
+        const local = new Map<string, string>([
+            ["org-1/repo-0", "/tmp/amulets-ui-test/org-1/repo-0"],
+        ]);
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: [],
+                refreshOnStart: true,
+                deps: {
+                    discoverLocalRepos: () => {
+                        discoverCalls++;
+                        return new Map(local);
+                    },
+                    fetchStars: async ({ onPage }) => {
+                        const all: StarredRepo[] = [];
+                        for (const page of pages) {
+                            all.push(...page);
+                            onPage?.(page, all.length, 6);
+                            await Bun.sleep(1);
+                        }
+                        return { repos: all, totalCount: all.length };
+                    },
+                    saveStarCache: () => {},
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await Bun.sleep(30);
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(1);
+            // 1 on mount + 1 before cold streaming + 1 final authoritative scan (not +3 per page).
+            expect(discoverCalls).toBe(3);
         } finally {
             await setup.dispose();
         }

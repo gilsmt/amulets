@@ -124,7 +124,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
             refreshOnStart: false,
             onExit: () => {},
             deps: {
-                scanLocalRepos: () => new Map(),
+                discoverLocalRepos: () => new Map(),
                 findLocalRepoPath: () => null,
                 cloneRepo: async () => "/tmp/noop",
                 deleteLocalRepo: async () => "/tmp/noop",

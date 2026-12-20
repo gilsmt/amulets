@@ -295,14 +295,12 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
     return discovered;
 }
 
-export function scanLocalRepos(
-    cloneDir: string,
+export function matchLocalRepos(
+    discovered: ReadonlyMap<string, string>,
     repos: readonly StarredRepo[],
 ): Map<string, string> {
     const matched = new Map<string, string>();
-    if (repos.length === 0) return matched;
-    const discovered = discoverLocalRepos(cloneDir);
-    if (discovered.size === 0) return matched;
+    if (repos.length === 0 || discovered.size === 0) return matched;
 
     for (const repo of repos) {
         const localPath = discovered.get(repo.fullName.toLowerCase());

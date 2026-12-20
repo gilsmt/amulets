@@ -14,6 +14,7 @@ import {
     type TerminalColors,
 } from "@opentui/core";
 import { formatShortPath } from "../config.ts";
+import { matchLocalRepos } from "../git.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
 import {
@@ -78,7 +79,10 @@ export function mountAmuletsUI(
         options.config,
         options.initialSession,
         initialRepos,
-        deps.scanLocalRepos(options.config.cloneDir, initialRepos),
+        matchLocalRepos(
+            deps.discoverLocalRepos(options.config.cloneDir),
+            initialRepos,
+        ),
     );
 
     let theme: ThemePalette = buildThemePalette();
