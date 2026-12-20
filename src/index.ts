@@ -15,7 +15,7 @@ import { expandPath, loadConfig, saveConfig } from "./config.ts";
 import { fetchAllStarredRepos } from "./github.ts";
 import { mountAmuletsUI } from "./ui/index.ts";
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 
 const HELP = `amulets ${VERSION} — minimal TUI for GitHub starred repositories
 

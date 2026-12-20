@@ -126,6 +126,7 @@ export async function fetchAllStarredRepos(
     options: FetchStarsOptions,
 ): Promise<{ repos: StarredRepo[]; totalCount: number }> {
     const repos: StarredRepo[] = [];
+    const seenCursors = new Set<string>();
     let cursor: string | null = null;
     let totalCount: number;
 
@@ -185,13 +186,15 @@ export async function fetchAllStarredRepos(
         repos.push(...pageRepos);
         options.onPage?.(pageRepos, repos.length, totalCount);
 
-        if (
-            !starredRepositories.pageInfo.hasNextPage ||
-            !starredRepositories.pageInfo.endCursor
-        ) {
+        const nextCursor = starredRepositories.pageInfo.endCursor;
+        if (!starredRepositories.pageInfo.hasNextPage || !nextCursor) {
             break;
         }
-        cursor = starredRepositories.pageInfo.endCursor;
+        if (seenCursors.has(nextCursor)) {
+            throw new Error("GitHub pagination stalled on a repeated cursor");
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
     }
 
     return { repos, totalCount };

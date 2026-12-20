@@ -6,6 +6,7 @@ import {
     readFileSync,
     realpathSync,
     rmdirSync,
+    statSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -121,10 +122,16 @@ function resolveGitConfigPath(dirPath: string): string | null {
             const match = firstLine?.match(/^gitdir:\s*(.+)$/i);
             if (!match?.[1]) return null;
             const gitDir = resolve(dirPath, match[1].trim());
+            if (!statSync(gitDir).isDirectory()) return null;
             const commonDirFile = join(gitDir, "commondir");
             if (existsSync(commonDirFile)) {
                 const rel = readFileSync(commonDirFile, "utf8").trim();
-                if (rel) return join(resolve(gitDir, rel), "config");
+                if (rel) {
+                    const commonDir = resolve(gitDir, rel);
+                    if (statSync(commonDir).isDirectory()) {
+                        return join(commonDir, "config");
+                    }
+                }
             }
             return join(gitDir, "config");
         } catch {

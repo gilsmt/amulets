@@ -475,6 +475,7 @@ export function mountAmuletsUI(
     }
 
     function handleConfirmDeleteKey(key: KeyEvent): void {
+        if (key.meta || key.ctrl) return;
         if (key.name === "y" || key.name === "return") {
             void actions.confirmDelete();
         } else if (key.name === "n" || key.name === "escape") {
@@ -484,6 +485,7 @@ export function mountAmuletsUI(
     }
 
     function handleAuthMenuKey(key: KeyEvent): void {
+        if (key.meta || key.ctrl) return;
         switch (key.name) {
             case "escape":
             case "q":
@@ -543,6 +545,7 @@ export function mountAmuletsUI(
     }
 
     function handleBrowseKey(key: KeyEvent): void {
+        if (key.meta) return;
         const pageStep = Math.max(1, getListHeight() - 2);
 
         if (key.name === "q") {

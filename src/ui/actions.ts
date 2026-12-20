@@ -96,6 +96,15 @@ export function createUIActions(ctx: ActionsContext) {
     let pendingKeychainOp: Promise<void> = Promise.resolve();
     const activeClones = new Set<AbortController>();
 
+    function enqueueKeychainOp<T>(fn: () => Promise<T>): Promise<T> {
+        const result = pendingKeychainOp.then(fn, fn);
+        pendingKeychainOp = result.then(
+            () => undefined,
+            () => undefined,
+        );
+        return result;
+    }
+
     function setStatus(text: string, tone: StatusTone = "normal"): void {
         state.status = { text, tone };
         ctx.render();
@@ -520,12 +529,12 @@ export function createUIActions(ctx: ActionsContext) {
                 controller.signal,
             );
             if (isAuthStale(controller)) return;
-            await pendingKeychainOp;
-            if (isAuthStale(controller)) return;
-            const session = await deps.authenticateAndSaveToken(
-                token,
-                controller.signal,
-            );
+            const session = await enqueueKeychainOp(() => {
+                if (isAuthStale(controller)) {
+                    throw new Error("Authentication cancelled");
+                }
+                return deps.authenticateAndSaveToken(token, controller.signal);
+            });
             if (isAuthStale(controller)) return;
             applyAuthSession(
                 session,
@@ -551,12 +560,12 @@ export function createUIActions(ctx: ActionsContext) {
         const controller = beginAuthAttempt();
         setStatus("Verifying token with GitHub…", "warn");
         try {
-            await pendingKeychainOp;
-            if (isAuthStale(controller)) return;
-            const session = await deps.authenticateAndSaveToken(
-                token,
-                controller.signal,
-            );
+            const session = await enqueueKeychainOp(() => {
+                if (isAuthStale(controller)) {
+                    throw new Error("Authentication cancelled");
+                }
+                return deps.authenticateAndSaveToken(token, controller.signal);
+            });
             if (isAuthStale(controller)) return;
             applyAuthSession(
                 session,
@@ -580,7 +589,7 @@ export function createUIActions(ctx: ActionsContext) {
         recomputeFilter(state, ctx.getListHeight());
         ctx.setMode({ kind: "browse" });
 
-        const op = (async () => {
+        void enqueueKeychainOp(async () => {
             try {
                 const removed = await deps.deleteKeychainToken();
                 if (isAuthStale(controller) || state.session !== null) return;
@@ -603,8 +612,7 @@ export function createUIActions(ctx: ActionsContext) {
             } finally {
                 if (authAbort === controller) authAbort = null;
             }
-        })();
-        pendingKeychainOp = pendingKeychainOp.then(() => op);
+        });
     }
 
     function saveCloneDir(rawInput: string): void {
