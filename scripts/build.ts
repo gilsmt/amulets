@@ -1,5 +1,45 @@
 import { existsSync } from "node:fs";
 
+const UNUSED_FEATURES = [
+    "sqlite",
+    "sql",
+    "redis",
+    "s3",
+    "test",
+    "image",
+    "profiler",
+    "inspector",
+    "bundler",
+    "serve",
+    "html-rewriter",
+    "markdown",
+    "yaml",
+    "toml",
+    "json5",
+    "jsonc",
+    "jsonl",
+    "xml",
+    "archive",
+    "webview",
+    "cron",
+    "fs-router",
+    "shell",
+    "http2",
+    "http3",
+    "websocket",
+    "udp",
+    "password",
+    "csrf",
+    "cookie",
+    "open-in-editor",
+    "reload",
+    "execve",
+    "process-report",
+    "ipc",
+    "temporal",
+    "shadow-realm",
+] as const;
+
 function parseFlag(name: string): string | undefined {
     const idx = process.argv.indexOf(name);
     if (idx === -1) return undefined;
@@ -41,8 +81,14 @@ if (libc) {
 
 const result = await Bun.build({
     entrypoints: ["./src/index.ts"],
+    minify: true,
+    bytecode: true,
+    format: "esm",
     compile: {
         outfile,
+        trim: { remove: [...UNUSED_FEATURES] },
+        autoloadDotenv: false,
+        autoloadBunfig: false,
         ...(target ? { target: target as Bun.Build.CompileTarget } : {}),
     },
     define,

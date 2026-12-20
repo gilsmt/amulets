@@ -40,7 +40,7 @@ bun run start
 
 `amulets` checks credentials in order:
 
-1. `GITHUB_TOKEN` or `GH_TOKEN`
+1. `GITHUB_TOKEN` or `GH_TOKEN` in your shell environment (`.env` files aren't loaded)
 2. OS Keychain (via `Bun.secrets`)
 3. Existing `gh auth token` session
 
