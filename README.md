@@ -1,6 +1,8 @@
 # amulets
 
-amulets is a minimal terminal user interface (TUI) for browsing, cloning, opening, and removing your GitHub starred projects.
+For humans, to wander and discern. For agents, to follow the patterns worth borrowing.
+
+amulets is a minimal TUI for browsing your GitHub starred projects, cloning the ones worth keeping, and opening them locally — ready for you to study, or for your agent to use as reference.
 
 ## Features
 
