@@ -127,6 +127,7 @@ export async function fetchAllStarredRepos(
 ): Promise<{ repos: StarredRepo[]; totalCount: number }> {
     const repos: StarredRepo[] = [];
     const seenCursors = new Set<string>();
+    const seenRepos = new Set<string>();
     let cursor: string | null = null;
     let totalCount: number;
 
@@ -166,6 +167,9 @@ export async function fetchAllStarredRepos(
         for (const edge of starredRepositories.edges) {
             if (!edge?.node) continue;
             const { starredAt, node } = edge;
+            const key = node.nameWithOwner.toLowerCase();
+            if (seenRepos.has(key)) continue;
+            seenRepos.add(key);
             pageRepos.push({
                 fullName: node.nameWithOwner,
                 owner: node.owner.login,

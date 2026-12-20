@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
     existsSync,
     lstatSync,
@@ -5,6 +6,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    renameSync,
     rmdirSync,
     statSync,
 } from "node:fs";
@@ -22,6 +24,7 @@ const GITHUB_SSH_URL_RE =
 const REMOTE_SECTION_RE = /^\[\s*remote\s+"([^"]+)"\s*\]$/i;
 const ANY_SECTION_RE = /^\[/;
 const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
+const CLONE_STAGING_PREFIX = ".amulets-clone-";
 
 function hasControlOrWhitespace(str: string): boolean {
     for (let i = 0; i < str.length; i++) {
@@ -240,6 +243,7 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         if (
             (!entry.isDirectory() && !entry.isSymbolicLink()) ||
             entry.name === ".git" ||
+            entry.name.startsWith(CLONE_STAGING_PREFIX) ||
             entry.name.endsWith(".app")
         ) {
             continue;
@@ -264,7 +268,12 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         }
 
         for (const child of childEntries) {
-            if (!child.isDirectory() && !child.isSymbolicLink()) continue;
+            if (
+                (!child.isDirectory() && !child.isSymbolicLink()) ||
+                child.name.startsWith(CLONE_STAGING_PREFIX)
+            ) {
+                continue;
+            }
             const childPath = join(entryPath, child.name);
             const realChild = isContainedRealDir(realBase, childPath);
             if (!realChild || !isGitRepository(realChild)) continue;
@@ -302,6 +311,14 @@ export function scanLocalRepos(
         }
     }
     return matched;
+}
+
+export function scanLocalRepos(
+    cloneDir: string,
+    repos: readonly StarredRepo[],
+): Map<string, string> {
+    if (repos.length === 0) return new Map();
+    return matchLocalRepos(discoverLocalRepos(cloneDir), repos);
 }
 
 export function findLocalRepoPath(
@@ -350,16 +367,22 @@ export async function cloneRepo(
     }
 
     const ownerDir = dirname(target);
-    if (existsSync(base) && existsSync(ownerDir)) {
+    const ownerExisted = existsSync(ownerDir);
+    if (existsSync(base) && ownerExisted) {
         assertContainedPath(realpathSync(base), realpathSync(ownerDir));
     }
     mkdirSync(ownerDir, { recursive: true });
     const realBase = realpathSync(base);
     assertContainedPath(realBase, realpathSync(ownerDir));
 
+    // Clone into a sibling staging dir so killed or failed clones never block target.
+    const stagingPath = join(
+        ownerDir,
+        `${CLONE_STAGING_PREFIX}${process.pid}-${randomBytes(4).toString("hex")}`,
+    );
     const args = ["git", "clone", "--progress"];
     if (config.shallow) args.push("--depth", "1");
-    args.push("--", url, target);
+    args.push("--", url, stagingPath);
 
     const env: Record<string, string | undefined> = {
         ...process.env,
@@ -375,6 +398,25 @@ export async function cloneRepo(
         env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
     }
 
+    const cleanupStaging = async () => {
+        try {
+            if (existsSync(stagingPath)) {
+                const realStaging = realpathSync(stagingPath);
+                assertContainedPath(realBase, realStaging);
+                await rm(stagingPath, { recursive: true, force: true });
+            }
+        } catch {
+            // Best-effort cleanup of staging dir.
+        }
+        if (!ownerExisted) {
+            try {
+                rmdirSync(ownerDir);
+            } catch {
+                // Keep owner dir if another entry exists inside it.
+            }
+        }
+    };
+
     const proc = Bun.spawn(args, {
         stdin: "ignore",
         stdout: "ignore",
@@ -385,6 +427,7 @@ export async function cloneRepo(
     signal?.addEventListener("abort", onAbort, { once: true });
 
     let lastErrorLine = "";
+    let committed = false;
     try {
         const reader = proc.stderr.getReader();
         const decoder = new TextDecoder();
@@ -419,9 +462,17 @@ export async function cloneRepo(
                 lastErrorLine || `git clone failed with exit code ${exitCode}`,
             );
         }
+        if (existsSync(target)) {
+            throw new Error(`Directory already exists: ${target}`);
+        }
+        renameSync(stagingPath, target);
+        committed = true;
         return target;
     } finally {
         signal?.removeEventListener("abort", onAbort);
+        if (!committed) {
+            await cleanupStaging();
+        }
     }
 }
 

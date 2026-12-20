@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     rmSync,
     symlinkSync,
     writeFileSync,
@@ -27,6 +28,7 @@ import {
     parseGitHubSlugFromRemoteUrl,
     scanLocalRepos,
 } from "../src/git.ts";
+import { fetchAllStarredRepos } from "../src/github.ts";
 import type { StarredRepo } from "../src/types.ts";
 
 function makeRepo(owner: string, name: string): StarredRepo {
@@ -377,6 +379,109 @@ describe("star cache", () => {
                 process.env.XDG_CACHE_HOME = prevCacheHome;
             }
             rmSync(cacheHome, { recursive: true, force: true });
+        }
+    });
+
+    test("discoverLocalRepos ignores in-flight clone staging directories", () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-staging-"));
+        try {
+            createFakeGitRepo(
+                join(base, ".amulets-clone-123-deadbeef"),
+                "https://github.com/acme/flat.git",
+            );
+            createFakeGitRepo(
+                join(base, "acme", ".amulets-clone-123-cafebabe"),
+                "https://github.com/acme/nested.git",
+            );
+            expect(discoverLocalRepos(base).size).toBe(0);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("cloneRepo removes staging dir and empty newly created owner dir on failure", async () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-clone-fail-"));
+        const missingRepo = join(base, "does-not-exist-source");
+        try {
+            const repo: StarredRepo = {
+                ...makeRepo("acme", "broken"),
+                sshUrl: `ssh://127.0.0.1:1${missingRepo}.git`,
+            };
+            await expect(
+                cloneRepo(repo, {
+                    cloneDir: base,
+                    protocol: "ssh",
+                    shallow: true,
+                }),
+            ).rejects.toThrow();
+            expect(existsSync(join(base, "acme"))).toBe(false);
+            expect(readdirSync(base)).toEqual([]);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("fetchAllStarredRepos deduplicates repos shifted across pages", async () => {
+        const origFetch = globalThis.fetch;
+        let call = 0;
+        const makeNode = (name: string) => ({
+            starredAt: "2026-01-01T00:00:00Z",
+            node: {
+                name,
+                nameWithOwner: `acme/${name}`,
+                description: null,
+                stargazerCount: 1,
+                isPrivate: false,
+                isFork: false,
+                isArchived: false,
+                pushedAt: null,
+                url: `https://github.com/acme/${name}`,
+                sshUrl: `git@github.com:acme/${name}.git`,
+                owner: { login: "acme" },
+                primaryLanguage: null,
+            },
+        });
+        globalThis.fetch = (async () => {
+            call++;
+            const page =
+                call === 1
+                    ? {
+                          totalCount: 2,
+                          pageInfo: { hasNextPage: true, endCursor: "c1" },
+                          edges: [makeNode("alpha"), makeNode("Beta")],
+                      }
+                    : {
+                          totalCount: 2,
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          edges: [makeNode("beta"), makeNode("gamma")],
+                      };
+            return new Response(
+                JSON.stringify({
+                    data: { viewer: { starredRepositories: page } },
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                },
+            );
+        }) as unknown as typeof fetch;
+
+        const streamed: string[] = [];
+        try {
+            const result = await fetchAllStarredRepos({
+                token: "test-token",
+                onPage(pageRepos) {
+                    streamed.push(...pageRepos.map((r) => r.fullName));
+                },
+            });
+            expect(result.repos.map((r) => r.fullName)).toEqual([
+                "acme/alpha",
+                "acme/Beta",
+                "acme/gamma",
+            ]);
+            expect(streamed).toEqual(["acme/alpha", "acme/Beta", "acme/gamma"]);
+        } finally {
+            globalThis.fetch = origFetch;
         }
     });
 });
