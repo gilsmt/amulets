@@ -1,0 +1,664 @@
+import {
+    authenticateAndSaveToken,
+    deleteKeychainToken,
+    fetchViewerLogin,
+    pollDeviceToken,
+    readGhToken,
+    requestDeviceCode,
+    resolveClientId,
+} from "../auth.ts";
+import { loadStarCache, saveStarCache } from "../cache.ts";
+import { expandPath, formatShortPath, saveConfig } from "../config.ts";
+import {
+    cloneRepo,
+    deleteLocalRepo,
+    findLocalRepoPath,
+    safeRepoTargetPath,
+    scanLocalRepos,
+} from "../git.ts";
+import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
+import {
+    detectEditor,
+    openInBrowser,
+    openInEditor,
+    type EditorCommand,
+    type TerminalHooks,
+} from "../system.ts";
+import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
+import {
+    getSelectedRepo,
+    recomputeFilter,
+    type StatusTone,
+    type UIMode,
+    type UIState,
+} from "./state.ts";
+
+export interface AmuletsDeps {
+    fetchStars: typeof fetchAllStarredRepos;
+    cloneRepo: typeof cloneRepo;
+    deleteLocalRepo: typeof deleteLocalRepo;
+    scanLocalRepos: typeof scanLocalRepos;
+    findLocalRepoPath: typeof findLocalRepoPath;
+    saveConfig: typeof saveConfig;
+    loadStarCache: typeof loadStarCache;
+    saveStarCache: typeof saveStarCache;
+    readGhToken: typeof readGhToken;
+    fetchViewerLogin: typeof fetchViewerLogin;
+    authenticateAndSaveToken: typeof authenticateAndSaveToken;
+    requestDeviceCode: typeof requestDeviceCode;
+    pollDeviceToken: typeof pollDeviceToken;
+    deleteKeychainToken: typeof deleteKeychainToken;
+    resolveClientId: typeof resolveClientId;
+    detectEditor: () => EditorCommand | null;
+    openInEditor: typeof openInEditor;
+    openInBrowser: typeof openInBrowser;
+}
+
+export const defaultDeps: AmuletsDeps = {
+    fetchStars: fetchAllStarredRepos,
+    cloneRepo,
+    deleteLocalRepo,
+    scanLocalRepos,
+    findLocalRepoPath,
+    saveConfig,
+    loadStarCache,
+    saveStarCache,
+    readGhToken,
+    fetchViewerLogin,
+    authenticateAndSaveToken,
+    requestDeviceCode,
+    pollDeviceToken,
+    deleteKeychainToken,
+    resolveClientId,
+    detectEditor: () => detectEditor(),
+    openInEditor,
+    openInBrowser,
+};
+
+interface ActionsContext {
+    readonly state: UIState;
+    readonly deps: AmuletsDeps;
+    readonly primaryEditor: EditorCommand | null;
+    readonly terminalHooks: TerminalHooks;
+    readonly getListHeight: () => number;
+    readonly setMode: (next: UIMode) => void;
+    readonly render: () => void;
+    readonly renderPromptBar: () => void;
+}
+
+function errorMessage(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}
+
+export function createUIActions(ctx: ActionsContext) {
+    const { state, deps } = ctx;
+    let authAbort: AbortController | null = null;
+    let pendingKeychainOp: Promise<void> = Promise.resolve();
+    const activeClones = new Set<AbortController>();
+
+    function setStatus(text: string, tone: StatusTone = "normal"): void {
+        state.status = { text, tone };
+        ctx.render();
+    }
+
+    function cancelSync(): void {
+        state.sync?.controller.abort();
+        state.sync = null;
+    }
+
+    function cancelPendingAuth(): void {
+        authAbort?.abort();
+        authAbort = null;
+    }
+
+    function beginAuthAttempt(): AbortController {
+        cancelPendingAuth();
+        const controller = new AbortController();
+        authAbort = controller;
+        return controller;
+    }
+
+    function isAuthStale(controller: AbortController): boolean {
+        return (
+            state.destroyed ||
+            controller.signal.aborted ||
+            authAbort !== controller
+        );
+    }
+
+    function updateConfig(nextConfig: AppConfig, okMessage: string): boolean {
+        try {
+            deps.saveConfig(nextConfig);
+            const dirChanged = nextConfig.cloneDir !== state.config.cloneDir;
+            state.config = nextConfig;
+            if (dirChanged) {
+                state.localRepos = deps.scanLocalRepos(
+                    state.config.cloneDir,
+                    state.repos,
+                );
+            }
+            state.status = { text: okMessage, tone: "ok" };
+            return true;
+        } catch (err) {
+            state.status = {
+                text: `Failed to save config: ${errorMessage(err)}`,
+                tone: "error",
+            };
+            return false;
+        }
+    }
+
+    function applyAuthSession(nextSession: AuthSession, message: string): void {
+        cancelSync();
+        state.session = nextSession;
+        const cached = deps.loadStarCache(nextSession.login);
+        state.repos = cached ? [...cached.repos] : [];
+        state.localRepos = deps.scanLocalRepos(
+            state.config.cloneDir,
+            state.repos,
+        );
+        recomputeFilter(state, ctx.getListHeight());
+        state.status = { text: message, tone: "ok" };
+        ctx.setMode({ kind: "browse" });
+        void startSync(true);
+    }
+
+    async function startSync(force = false): Promise<void> {
+        if (!state.session) return;
+        if (state.sync && !force) return;
+        cancelSync();
+
+        const activeSession = state.session;
+        const controller = new AbortController();
+        const syncState = { controller, progress: "0" };
+        state.sync = syncState;
+        ctx.render();
+
+        const isSyncStale = () =>
+            state.destroyed ||
+            controller.signal.aborted ||
+            state.session?.login !== activeSession.login;
+
+        const hadReposAtStart = state.repos.length > 0;
+        const streamed: StarredRepo[] = [];
+        try {
+            const result = await deps.fetchStars({
+                token: activeSession.token,
+                signal: controller.signal,
+                onPage(pageRepos, loaded, total) {
+                    if (isSyncStale()) return;
+                    streamed.push(...pageRepos);
+                    syncState.progress =
+                        total > 0 ? `${loaded}/${total}` : `${loaded}`;
+                    if (!hadReposAtStart) {
+                        state.repos = [...streamed];
+                        state.localRepos = deps.scanLocalRepos(
+                            state.config.cloneDir,
+                            state.repos,
+                        );
+                        recomputeFilter(state, ctx.getListHeight(), true);
+                    }
+                    ctx.render();
+                },
+            });
+            if (isSyncStale()) return;
+
+            state.repos = result.repos;
+            state.localRepos = deps.scanLocalRepos(
+                state.config.cloneDir,
+                state.repos,
+            );
+            recomputeFilter(state, ctx.getListHeight(), true);
+            deps.saveStarCache(
+                activeSession.login,
+                state.repos,
+                result.totalCount,
+            );
+            if (state.sync === syncState) {
+                state.sync = null;
+            }
+            setStatus(
+                `Synced ${state.repos.length} starred repositories.`,
+                "ok",
+            );
+        } catch (err) {
+            if (isSyncStale()) return;
+            if (state.sync === syncState) {
+                state.sync = null;
+            }
+            setStatus(`Sync failed: ${errorMessage(err)}`, "error");
+        } finally {
+            if (!state.destroyed && state.sync === syncState) {
+                state.sync = null;
+                ctx.render();
+            }
+        }
+    }
+
+    async function cloneOrRequestDelete(): Promise<void> {
+        const repo = getSelectedRepo(state);
+        if (!repo) return;
+        if (state.busyRepos.has(repo.fullName)) {
+            setStatus(`${repo.fullName} is already busy…`, "warn");
+            return;
+        }
+
+        const trackedLocal = state.localRepos.get(repo.fullName);
+        if (trackedLocal) {
+            ctx.setMode({
+                kind: "confirm-delete",
+                repo,
+                targetPath: trackedLocal,
+            });
+            return;
+        }
+
+        // Check disk right before cloning in case the repo was cloned externally.
+        const cloneDirSnapshot = state.config.cloneDir;
+        const discoveredPath = deps.findLocalRepoPath(cloneDirSnapshot, repo);
+        if (discoveredPath) {
+            state.localRepos.set(repo.fullName, discoveredPath);
+            setStatus(
+                `Already local at ${formatShortPath(discoveredPath)}`,
+                "ok",
+            );
+            return;
+        }
+
+        const targetPath = safeRepoTargetPath(cloneDirSnapshot, repo);
+        if (!targetPath) {
+            setStatus(
+                `Refusing unsafe repository path: ${repo.fullName}`,
+                "error",
+            );
+            return;
+        }
+
+        const cloneController = new AbortController();
+        activeClones.add(cloneController);
+        state.busyRepos.add(repo.fullName);
+        setStatus(`Cloning ${repo.fullName}…`, "warn");
+
+        let lastProgressAt = 0;
+        try {
+            const clonedPath = await deps.cloneRepo(
+                repo,
+                { ...state.config, cloneDir: cloneDirSnapshot },
+                (line) => {
+                    if (state.destroyed) return;
+                    const now = performance.now();
+                    if (now - lastProgressAt < 40) return;
+                    lastProgressAt = now;
+                    state.status = {
+                        text: `${repo.fullName}: ${line}`,
+                        tone: "warn",
+                    };
+                    ctx.renderPromptBar();
+                },
+                state.session?.token,
+                cloneController.signal,
+            );
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            if (
+                state.config.cloneDir === cloneDirSnapshot &&
+                state.repos.some((r) => r.fullName === repo.fullName)
+            ) {
+                state.localRepos.set(repo.fullName, clonedPath);
+            }
+            setStatus(
+                `Cloned ${repo.fullName} → ${formatShortPath(clonedPath)}`,
+                "ok",
+            );
+        } catch (err) {
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            setStatus(
+                `Clone failed (${repo.fullName}): ${errorMessage(err)}`,
+                "error",
+            );
+        } finally {
+            activeClones.delete(cloneController);
+            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+                ctx.render();
+            }
+        }
+    }
+
+    async function confirmDelete(): Promise<void> {
+        if (state.mode.kind !== "confirm-delete") return;
+        const { repo, targetPath } = state.mode;
+        ctx.setMode({ kind: "browse" });
+
+        if (state.busyRepos.has(repo.fullName)) {
+            setStatus(`${repo.fullName} is already busy…`, "warn");
+            return;
+        }
+
+        const cloneDirSnapshot = state.config.cloneDir;
+        state.busyRepos.add(repo.fullName);
+        setStatus(`Deleting ${repo.fullName}…`, "warn");
+        try {
+            const removed = await deps.deleteLocalRepo(
+                cloneDirSnapshot,
+                targetPath,
+            );
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            if (state.config.cloneDir === cloneDirSnapshot) {
+                const anotherCopy = deps.findLocalRepoPath(
+                    cloneDirSnapshot,
+                    repo,
+                );
+                if (
+                    anotherCopy &&
+                    state.repos.some((r) => r.fullName === repo.fullName)
+                ) {
+                    state.localRepos.set(repo.fullName, anotherCopy);
+                } else {
+                    state.localRepos.delete(repo.fullName);
+                }
+            }
+            setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
+        } catch (err) {
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            setStatus(`Delete failed: ${errorMessage(err)}`, "error");
+        } finally {
+            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+                ctx.render();
+            }
+        }
+    }
+
+    function openSelectedInEditor(): void {
+        const repo = getSelectedRepo(state);
+        if (!repo) return;
+        const localPath = state.localRepos.get(repo.fullName);
+        if (!localPath) {
+            setStatus(
+                `Clone ${repo.fullName} first (press enter/space).`,
+                "warn",
+            );
+            return;
+        }
+        const editor = ctx.primaryEditor;
+        if (!editor) {
+            setStatus("No editor found. Set $VISUAL or $EDITOR.", "error");
+            return;
+        }
+        setStatus(`Opening ${repo.fullName} in ${editor.label}…`, "ok");
+        void deps
+            .openInEditor(localPath, editor, ctx.terminalHooks)
+            .then(() => {
+                if (!state.destroyed) {
+                    setStatus(
+                        `Opened ${repo.fullName} in ${editor.label}.`,
+                        "ok",
+                    );
+                }
+            })
+            .catch((err) => {
+                if (!state.destroyed) {
+                    setStatus(
+                        `Failed to open ${editor.label}: ${errorMessage(err)}`,
+                        "error",
+                    );
+                }
+            });
+    }
+
+    function openSelectedInBrowser(): void {
+        const repo = getSelectedRepo(state);
+        if (!repo) return;
+        let url: string;
+        try {
+            url = getRepoWebUrl(repo);
+        } catch (err) {
+            setStatus(errorMessage(err), "error");
+            return;
+        }
+        setStatus(`Opening ${repo.fullName} on GitHub…`, "ok");
+        void deps
+            .openInBrowser(url)
+            .then(() => {
+                if (!state.destroyed) {
+                    setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
+                }
+            })
+            .catch((err) => {
+                if (!state.destroyed) {
+                    setStatus(
+                        `Failed to open browser: ${errorMessage(err)}`,
+                        "error",
+                    );
+                }
+            });
+    }
+
+    async function openAuthMenu(): Promise<void> {
+        const hasClientId =
+            deps.resolveClientId(state.config.clientId) !== null;
+        ctx.setMode({
+            kind: "auth",
+            ghToken: null,
+            hasClientId,
+            checkingGh: true,
+        });
+        const ghToken = await deps.readGhToken();
+        if (state.destroyed || state.mode.kind !== "auth") return;
+        ctx.setMode({
+            kind: "auth",
+            ghToken,
+            hasClientId,
+            checkingGh: false,
+        });
+    }
+
+    async function useGhAuth(): Promise<void> {
+        const cachedToken =
+            state.mode.kind === "auth" && !state.mode.checkingGh
+                ? state.mode.ghToken
+                : undefined;
+        const controller = beginAuthAttempt();
+        const token =
+            cachedToken !== undefined ? cachedToken : await deps.readGhToken();
+        if (isAuthStale(controller)) return;
+
+        if (!token) {
+            state.status = {
+                text: "gh auth token unavailable. Run `gh auth login` first.",
+                tone: "warn",
+            };
+            ctx.setMode({ kind: "browse" });
+            return;
+        }
+
+        state.status = {
+            text: "Verifying gh token with GitHub…",
+            tone: "warn",
+        };
+        ctx.setMode({ kind: "browse" });
+        try {
+            const login = await deps.fetchViewerLogin(token, controller.signal);
+            if (isAuthStale(controller)) return;
+            applyAuthSession(
+                { token, login, source: "gh" },
+                `Signed in as @${login} (gh CLI).`,
+            );
+        } catch (err) {
+            if (isAuthStale(controller)) return;
+            setStatus(`gh login failed: ${errorMessage(err)}`, "error");
+        } finally {
+            if (authAbort === controller) authAbort = null;
+        }
+    }
+
+    async function startDeviceFlow(): Promise<void> {
+        const clientId = deps.resolveClientId(state.config.clientId);
+        if (!clientId) {
+            state.status = {
+                text: "Set AMULETS_GITHUB_CLIENT_ID env var or config.clientId for Device Flow.",
+                tone: "warn",
+            };
+            ctx.setMode({ kind: "browse" });
+            return;
+        }
+
+        const controller = beginAuthAttempt();
+        try {
+            const device = await deps.requestDeviceCode(
+                clientId,
+                controller.signal,
+            );
+            if (isAuthStale(controller)) return;
+            ctx.setMode({ kind: "auth-device", device });
+
+            const token = await deps.pollDeviceToken(
+                clientId,
+                device,
+                controller.signal,
+            );
+            if (isAuthStale(controller)) return;
+            await pendingKeychainOp;
+            if (isAuthStale(controller)) return;
+            const session = await deps.authenticateAndSaveToken(
+                token,
+                controller.signal,
+            );
+            if (isAuthStale(controller)) return;
+            applyAuthSession(
+                session,
+                `Signed in as @${session.login} (keychain).`,
+            );
+        } catch (err) {
+            if (isAuthStale(controller)) return;
+            state.status = {
+                text: `Device login failed: ${errorMessage(err)}`,
+                tone: "error",
+            };
+            ctx.setMode({ kind: "browse" });
+        } finally {
+            if (authAbort === controller) authAbort = null;
+        }
+    }
+
+    async function finishPatLogin(rawToken: string): Promise<void> {
+        const token = rawToken.trim();
+        ctx.setMode({ kind: "browse" });
+        if (!token) return;
+
+        const controller = beginAuthAttempt();
+        setStatus("Verifying token with GitHub…", "warn");
+        try {
+            await pendingKeychainOp;
+            if (isAuthStale(controller)) return;
+            const session = await deps.authenticateAndSaveToken(
+                token,
+                controller.signal,
+            );
+            if (isAuthStale(controller)) return;
+            applyAuthSession(
+                session,
+                `Signed in as @${session.login} (saved to OS Keychain).`,
+            );
+        } catch (err) {
+            if (isAuthStale(controller)) return;
+            setStatus(`Token login failed: ${errorMessage(err)}`, "error");
+        } finally {
+            if (authAbort === controller) authAbort = null;
+        }
+    }
+
+    function signOut(): void {
+        const controller = beginAuthAttempt();
+        cancelSync();
+        const previousSource = state.session?.source;
+        state.session = null;
+        state.repos = [];
+        state.localRepos.clear();
+        recomputeFilter(state, ctx.getListHeight());
+        ctx.setMode({ kind: "browse" });
+
+        const op = (async () => {
+            try {
+                const removed = await deps.deleteKeychainToken();
+                if (isAuthStale(controller) || state.session !== null) return;
+                const isExternal =
+                    previousSource === "gh" || previousSource === "env";
+                const msg = isExternal
+                    ? removed
+                        ? "Signed out and removed Keychain token (external auth still set)."
+                        : "Signed out (external auth source is still configured)."
+                    : removed
+                      ? "Signed out and removed stored Keychain token."
+                      : "Signed out.";
+                setStatus(msg, "ok");
+            } catch (err) {
+                if (isAuthStale(controller) || state.session !== null) return;
+                setStatus(
+                    `Signed out, but failed to remove Keychain token: ${errorMessage(err)}`,
+                    "error",
+                );
+            } finally {
+                if (authAbort === controller) authAbort = null;
+            }
+        })();
+        pendingKeychainOp = pendingKeychainOp.then(() => op);
+    }
+
+    function saveCloneDir(rawInput: string): void {
+        const trimmed = rawInput.trim();
+        if (trimmed.length > 0) {
+            try {
+                const cloneDir = expandPath(trimmed);
+                updateConfig(
+                    { ...state.config, cloneDir },
+                    `Clone directory set to ${formatShortPath(cloneDir)}`,
+                );
+            } catch (err) {
+                state.status = {
+                    text: `Invalid directory: ${errorMessage(err)}`,
+                    tone: "error",
+                };
+            }
+        }
+        ctx.setMode({ kind: "browse" });
+    }
+
+    function toggleProtocol(): void {
+        const protocol = state.config.protocol === "https" ? "ssh" : "https";
+        updateConfig(
+            { ...state.config, protocol },
+            `Clone protocol switched to ${protocol}.`,
+        );
+        ctx.render();
+    }
+
+    function abortAll(): void {
+        cancelSync();
+        cancelPendingAuth();
+        for (const controller of activeClones) {
+            controller.abort();
+        }
+        activeClones.clear();
+    }
+
+    return {
+        setStatus,
+        cancelPendingAuth,
+        startSync,
+        cloneOrRequestDelete,
+        confirmDelete,
+        openSelectedInEditor,
+        openSelectedInBrowser,
+        openAuthMenu,
+        useGhAuth,
+        startDeviceFlow,
+        finishPatLogin,
+        signOut,
+        saveCloneDir,
+        toggleProtocol,
+        abortAll,
+    };
+}

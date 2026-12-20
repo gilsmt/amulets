@@ -1,5 +1,7 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
-import type { AuthSession, AuthSource, DeviceCodeResponse } from "./types.ts";
+import { fetchGitHubJson } from "./github.ts";
+import type { AuthSession, AuthSource, DeviceCode } from "./types.ts";
 
 const KEYCHAIN_SERVICE = "amulets";
 const KEYCHAIN_ACCOUNT = "github-token";
@@ -9,7 +11,6 @@ const GITHUB_API = "https://api.github.com";
 const OAUTH_HEADERS = {
     Accept: "application/json",
     "Content-Type": "application/x-www-form-urlencoded",
-    "User-Agent": "amulets",
 } as const;
 
 export function readEnvToken(): string | null {
@@ -26,16 +27,10 @@ export async function readGhToken(): Promise<string | null> {
         });
         const text = (await new Response(proc.stdout).text()).trim();
         const code = await proc.exited;
-        if (code === 0 && text.length > 0) return text;
-        return null;
+        return code === 0 && text.length > 0 ? text : null;
     } catch {
         return null;
     }
-}
-
-export async function isGhAvailable(): Promise<boolean> {
-    const token = await readGhToken();
-    return token !== null;
 }
 
 async function readKeychainToken(): Promise<string | null> {
@@ -44,13 +39,13 @@ async function readKeychainToken(): Promise<string | null> {
             service: KEYCHAIN_SERVICE,
             name: KEYCHAIN_ACCOUNT,
         });
-        return token && token.trim().length > 0 ? token.trim() : null;
+        return token?.trim() || null;
     } catch {
         return null;
     }
 }
 
-export async function saveKeychainToken(token: string): Promise<void> {
+async function saveKeychainToken(token: string): Promise<void> {
     await secrets.set({
         service: KEYCHAIN_SERVICE,
         name: KEYCHAIN_ACCOUNT,
@@ -69,22 +64,34 @@ export async function fetchViewerLogin(
     token: string,
     signal?: AbortSignal,
 ): Promise<string> {
-    const res = await fetch(`${GITHUB_API}/user`, {
-        headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/vnd.github+json",
-            "User-Agent": "amulets",
+    const { login } = await fetchGitHubJson<{ login?: string }>(
+        `${GITHUB_API}/user`,
+        {
+            headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+            },
+            signal,
         },
-        signal,
-    });
-    if (!res.ok) {
-        throw new Error(`GitHub authentication failed (${res.status})`);
-    }
-    const { login } = (await res.json()) as { login?: string };
+        "GitHub authentication failed",
+    );
     if (!login) {
         throw new Error("GitHub response missing user login");
     }
     return login;
+}
+
+export async function authenticateAndSaveToken(
+    rawToken: string,
+    signal?: AbortSignal,
+): Promise<AuthSession> {
+    const token = rawToken.trim();
+    const login = await fetchViewerLogin(token, signal);
+    if (signal?.aborted) {
+        throw new Error("Authentication cancelled");
+    }
+    await saveKeychainToken(token);
+    return { token, login, source: "keychain" };
 }
 
 export async function resolveAuthSession(): Promise<AuthSession | null> {
@@ -104,57 +111,47 @@ export async function resolveAuthSession(): Promise<AuthSession | null> {
             const login = await fetchViewerLogin(token);
             return { token, login, source: candidate.source };
         } catch {
-            // Token expired, revoked, or network unavailable — try next source
+            // Expired, revoked, or offline token — try next credential source.
         }
     }
     return null;
 }
 
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) {
-        return Promise.reject(new Error("Device login cancelled"));
-    }
-    return new Promise((resolve, reject) => {
-        const onAbort = () => {
-            clearTimeout(timer);
-            reject(new Error("Device login cancelled"));
-        };
-        const timer = setTimeout(() => {
-            signal?.removeEventListener("abort", onAbort);
-            resolve();
-        }, ms);
-        signal?.addEventListener("abort", onAbort, { once: true });
-    });
+export function resolveClientId(configClientId?: string): string | null {
+    return (
+        process.env.AMULETS_GITHUB_CLIENT_ID?.trim() ||
+        configClientId?.trim() ||
+        null
+    );
 }
 
-export function resolveClientId(configClientId?: string): string | null {
-    const fromEnv = process.env.AMULETS_GITHUB_CLIENT_ID?.trim();
-    if (fromEnv) return fromEnv;
-    if (configClientId?.trim()) return configClientId.trim();
-    return null;
+interface RawDeviceCodeResponse {
+    device_code?: string;
+    user_code?: string;
+    verification_uri?: string;
+    expires_in?: number;
+    interval?: number;
+    error_description?: string;
 }
 
 export async function requestDeviceCode(
     clientId: string,
     signal?: AbortSignal,
-): Promise<DeviceCodeResponse> {
-    const res = await fetch("https://github.com/login/device/code", {
-        method: "POST",
-        headers: OAUTH_HEADERS,
-        body: new URLSearchParams({
-            client_id: clientId,
-            scope: "read:user repo",
-        }),
-        signal,
-    });
+): Promise<DeviceCode> {
+    const data = await fetchGitHubJson<RawDeviceCodeResponse>(
+        "https://github.com/login/device/code",
+        {
+            method: "POST",
+            headers: OAUTH_HEADERS,
+            body: new URLSearchParams({
+                client_id: clientId,
+                scope: "read:user repo",
+            }),
+            signal,
+        },
+        "Device code request failed",
+    );
 
-    if (!res.ok) {
-        throw new Error(`Device code request failed (${res.status})`);
-    }
-
-    const data = (await res.json()) as Partial<DeviceCodeResponse> & {
-        error_description?: string;
-    };
     if (!data.device_code || !data.user_code || !data.verification_uri) {
         throw new Error(
             data.error_description ??
@@ -163,46 +160,48 @@ export async function requestDeviceCode(
     }
 
     return {
-        device_code: data.device_code,
-        user_code: data.user_code,
-        verification_uri: data.verification_uri,
-        expires_in: data.expires_in ?? 900,
+        deviceCode: data.device_code,
+        userCode: data.user_code,
+        verificationUri: data.verification_uri,
+        expiresIn: data.expires_in ?? 900,
         interval: data.interval ?? 5,
     };
 }
 
 export async function pollDeviceToken(
     clientId: string,
-    device: DeviceCodeResponse,
+    device: DeviceCode,
     signal?: AbortSignal,
 ): Promise<string> {
     let intervalMs = Math.max(device.interval, 5) * 1000;
-    const deadline = Date.now() + device.expires_in * 1000;
+    const deadline = Date.now() + device.expiresIn * 1000;
 
     while (Date.now() < deadline) {
-        await sleepAbortable(intervalMs, signal);
-
-        const res = await fetch("https://github.com/login/oauth/access_token", {
-            method: "POST",
-            headers: OAUTH_HEADERS,
-            body: new URLSearchParams({
-                client_id: clientId,
-                device_code: device.device_code,
-                grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-            }),
-            signal,
-        });
-
-        if (!res.ok) {
-            throw new Error(`Device token exchange failed (${res.status})`);
+        try {
+            await delay(intervalMs, undefined, { signal });
+        } catch {
+            throw new Error("Device login cancelled");
         }
 
-        const body = (await res.json()) as {
+        const body = await fetchGitHubJson<{
             access_token?: string;
             error?: string;
             error_description?: string;
             interval?: number;
-        };
+        }>(
+            "https://github.com/login/oauth/access_token",
+            {
+                method: "POST",
+                headers: OAUTH_HEADERS,
+                body: new URLSearchParams({
+                    client_id: clientId,
+                    device_code: device.deviceCode,
+                    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+                }),
+                signal,
+            },
+            "Device token exchange failed",
+        );
 
         if (body.access_token) {
             return body.access_token;
@@ -231,4 +230,65 @@ export async function pollDeviceToken(
     }
 
     throw new Error("Device code expired. Please try again.");
+}
+
+export async function readSecretLine(promptLabel: string): Promise<string> {
+    if (!process.stdin.isTTY) {
+        return (prompt(promptLabel) ?? "").trim();
+    }
+    process.stdout.write(`${promptLabel} `);
+    return new Promise((resolve, reject) => {
+        const stdin = process.stdin;
+        const prevRaw = stdin.isRaw;
+        stdin.setRawMode(true);
+        stdin.resume();
+        let value = "";
+
+        const cleanup = () => {
+            stdin.off("data", onData);
+            stdin.off("end", onEnd);
+            stdin.setRawMode(Boolean(prevRaw));
+            stdin.pause();
+        };
+
+        const onEnd = () => {
+            cleanup();
+            process.stdout.write("\n");
+            resolve(value.trim());
+        };
+
+        const onData = (chunk: Buffer) => {
+            for (const ch of chunk.toString("utf8")) {
+                if (ch === "\u0003") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    reject(new Error("Cancelled."));
+                    return;
+                }
+                if (ch === "\u0004") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    if (value.length === 0) {
+                        reject(new Error("Cancelled."));
+                    } else {
+                        resolve(value.trim());
+                    }
+                    return;
+                }
+                if (ch === "\r" || ch === "\n") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    resolve(value.trim());
+                    return;
+                }
+                if (ch === "\u007f" || ch === "\b") {
+                    if (value.length > 0) value = value.slice(0, -1);
+                    continue;
+                }
+                value += ch;
+            }
+        };
+        stdin.on("data", onData);
+        stdin.once("end", onEnd);
+    });
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createTestRenderer } from "@opentui/core/testing";
-import { mountAmuletsUI } from "../src/ui.ts";
 import type { StarredRepo } from "../src/types.ts";
+import { mountAmuletsUI } from "../src/ui/index.ts";
 
 function makeRepos(count: number): StarredRepo[] {
     return Array.from({ length: count }, (_, i) => ({
@@ -23,12 +23,15 @@ function makeRepos(count: number): StarredRepo[] {
 }
 
 describe("amulets TUI", () => {
-    test("windows 3,000 repos, navigates, filters, clones, and confirms delete", async () => {
-        const setup = await createTestRenderer({ width: 90, height: 14 });
-        const cloned = new Set<string>(["org-0/repo-0"]);
+    test("windows 3,000 repos, navigates, filters, opens editor/browser, clones, and confirms delete", async () => {
+        const setup = await createTestRenderer({ width: 96, height: 14 });
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/repo-0"],
+        ]);
         const clonedCalls: string[] = [];
         const deletedCalls: string[] = [];
-        const openedCalls: string[] = [];
+        const editorCalls: string[] = [];
+        const browserCalls: string[] = [];
 
         try {
             const ui = mountAmuletsUI(setup.renderer, {
@@ -45,19 +48,24 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(3000),
                 refreshOnStart: false,
                 deps: {
-                    scanClonedRepos: () => new Set(cloned),
+                    scanLocalRepos: () => new Map(local),
+                    findLocalRepoPath: (_dir, repo) =>
+                        local.get(`${repo.owner}/${repo.name}`) ?? null,
                     cloneRepo: async (repo) => {
+                        const dest = `/tmp/amulets-ui-test/${repo.fullName}`;
                         clonedCalls.push(repo.fullName);
-                        cloned.add(repo.fullName);
-                        return `/tmp/amulets-ui-test/${repo.fullName}`;
+                        local.set(repo.fullName, dest);
+                        return dest;
                     },
-                    deleteClonedRepo: async (_dir, repo) => {
-                        deletedCalls.push(`${repo.owner}/${repo.name}`);
-                        cloned.delete(`${repo.owner}/${repo.name}`);
-                        return `/tmp/amulets-ui-test/${repo.owner}/${repo.name}`;
+                    deleteLocalRepo: async (_dir, targetPath) => {
+                        deletedCalls.push(targetPath);
+                        for (const [k, v] of local) {
+                            if (v === targetPath) local.delete(k);
+                        }
+                        return targetPath;
                     },
                     saveConfig: () => {},
-                    isGhAvailable: async () => false,
+                    readGhToken: async () => null,
                     detectEditor: () => ({
                         cmd: "code",
                         args: [],
@@ -65,7 +73,10 @@ describe("amulets TUI", () => {
                         isTerminal: false,
                     }),
                     openInEditor: async (targetPath, editor) => {
-                        openedCalls.push(`${editor.label}:${targetPath}`);
+                        editorCalls.push(`${editor.label}:${targetPath}`);
+                    },
+                    openInBrowser: async (url) => {
+                        browserCalls.push(url);
                     },
                 },
             });
@@ -76,17 +87,22 @@ describe("amulets TUI", () => {
             expect(frame).toContain("@octocat");
             expect(frame).toContain("3000");
             expect(frame).toContain("org-0/repo-0");
-            expect(frame).toContain("[e] open in code");
+            expect(frame).toContain("[e] code");
+            expect(frame).toContain("[o] github");
 
-            // Pressing 'e' on already-cloned repo opens it in the primary editor
+            // Pressing 'e' opens the actual detected flat path in primary editor
             setup.mockInput.pressKey("e");
             await Bun.sleep(10);
             await setup.renderOnce();
-            expect(openedCalls).toEqual([
-                "code:/tmp/amulets-ui-test/org-0/repo-0",
-            ]);
+            expect(editorCalls).toEqual(["code:/tmp/amulets-ui-test/repo-0"]);
 
-            // Pressing Enter on already-cloned repo opens delete confirmation
+            // Pressing 'o' opens the repo on GitHub in primary browser
+            setup.mockInput.pressKey("o");
+            await Bun.sleep(10);
+            await setup.renderOnce();
+            expect(browserCalls).toEqual(["https://github.com/org-0/repo-0"]);
+
+            // Pressing Enter on already-local repo opens delete confirmation for its exact path
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
@@ -98,24 +114,32 @@ describe("amulets TUI", () => {
             expect(ui.getState().mode).toBe("browse");
             expect(deletedCalls).toEqual([]);
 
-            // Move down to uncloned repo-1 and clone with Space
+            // Move down to uncloned repo-1: 'o' works before cloning too
             setup.mockInput.pressKey("j");
             await setup.renderOnce();
             expect(ui.getState().selectedIdx).toBe(1);
+            setup.mockInput.pressKey("o");
+            await Bun.sleep(10);
+            expect(browserCalls).toEqual([
+                "https://github.com/org-0/repo-0",
+                "https://github.com/org-1/repo-1",
+            ]);
+
+            // Clone repo-1 with Space
             setup.mockInput.pressKey(" ");
             await Bun.sleep(20);
             await setup.renderOnce();
             expect(clonedCalls).toEqual(["org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(2);
 
-            // Now confirm deletion on repo-1
+            // Confirm deletion on repo-1
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
             setup.mockInput.pressKey("y");
             await Bun.sleep(20);
             await setup.renderOnce();
-            expect(deletedCalls).toEqual(["org-1/repo-1"]);
+            expect(deletedCalls).toEqual(["/tmp/amulets-ui-test/org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(1);
 
             // Filter with '/'
@@ -133,13 +157,58 @@ describe("amulets TUI", () => {
             expect(ui.getState().mode).toBe("browse");
             expect(ui.getState().filteredCount).toBe(1);
 
-            // Ctrl+C exits filter mode cleanly instead of being swallowed
+            // Ctrl+C exits filter mode cleanly
             setup.mockInput.pressKey("/");
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("filter");
             setup.mockInput.pressCtrlC();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("avoids duplicate clone if repo appeared on disk externally", async () => {
+        const setup = await createTestRenderer({ width: 90, height: 14 });
+        let cloneCount = 0;
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(1),
+                refreshOnStart: false,
+                deps: {
+                    scanLocalRepos: () => new Map(),
+                    findLocalRepoPath: () => "/tmp/amulets-ui-test/repo-0",
+                    cloneRepo: async () => {
+                        cloneCount++;
+                        return "/tmp/amulets-ui-test/org-0/repo-0";
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                },
+            });
+
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(0);
+
+            setup.mockInput.pressEnter();
+            await Bun.sleep(10);
+            await setup.renderOnce();
+
+            expect(cloneCount).toBe(0);
+            expect(ui.getState().clonedCount).toBe(1);
+            expect(setup.captureCharFrame()).toContain("Already local");
         } finally {
             await setup.dispose();
         }
@@ -158,9 +227,9 @@ describe("amulets TUI", () => {
                 initialRepos: [],
                 refreshOnStart: false,
                 deps: {
-                    scanClonedRepos: () => new Set(),
+                    scanLocalRepos: () => new Map(),
                     saveConfig: () => {},
-                    isGhAvailable: async () => false,
+                    readGhToken: async () => null,
                 },
             });
 
@@ -202,7 +271,9 @@ describe("amulets TUI", () => {
 
     test("shows deleting feedback immediately and ignores Enter while delete is in flight", async () => {
         const setup = await createTestRenderer({ width: 90, height: 14 });
-        const cloned = new Set<string>(["org-0/repo-0"]);
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+        ]);
         let cloneCount = 0;
         let resolveDelete!: (path: string) => void;
 
@@ -221,25 +292,26 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(2),
                 refreshOnStart: false,
                 deps: {
-                    scanClonedRepos: () => new Set(cloned),
+                    scanLocalRepos: () => new Map(local),
+                    findLocalRepoPath: (_dir, repo) =>
+                        local.get(`${repo.owner}/${repo.name}`) ?? null,
                     cloneRepo: async () => {
                         cloneCount++;
                         return "/tmp/amulets-ui-test/org-0/repo-0";
                     },
-                    deleteClonedRepo: () =>
+                    deleteLocalRepo: () =>
                         new Promise<string>((resolve) => {
                             resolveDelete = (path) => {
-                                cloned.delete("org-0/repo-0");
+                                local.delete("org-0/repo-0");
                                 resolve(path);
                             };
                         }),
                     saveConfig: () => {},
-                    isGhAvailable: async () => false,
+                    readGhToken: async () => null,
                 },
             });
 
             await setup.renderOnce();
-            // Confirm delete on org-0/repo-0
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
@@ -255,13 +327,69 @@ describe("amulets TUI", () => {
             expect(cloneCount).toBe(0);
             expect(setup.captureCharFrame()).toContain("already busy");
 
-            // Now complete deletion
+            // Complete deletion
             resolveDelete("/tmp/amulets-ui-test/org-0/repo-0");
             await Bun.sleep(20);
             await setup.renderOnce();
             expect(ui.getState().clonedCount).toBe(0);
             expect(setup.captureCharFrame()).toContain("Deleted");
             expect(cloneCount).toBe(0);
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("scrolls smoothly with mouse wheel / trackpad and selects rows on click", async () => {
+        const setup = await createTestRenderer({ width: 90, height: 14 });
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(100),
+                refreshOnStart: false,
+                deps: {
+                    scanLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                },
+            });
+
+            await setup.renderOnce();
+            expect(ui.getState().scrollOffset).toBe(0);
+            expect(ui.getState().selectedIdx).toBe(0);
+
+            // Scroll down moves viewport and selection immediately
+            await setup.mockMouse.scroll(10, 3, "down");
+            await setup.renderOnce();
+            expect(ui.getState().scrollOffset).toBeGreaterThan(0);
+            expect(ui.getState().selectedIdx).toBe(ui.getState().scrollOffset);
+
+            // Subsequent scroll down advances further
+            const afterFirst = ui.getState().scrollOffset;
+            await setup.mockMouse.scroll(10, 3, "down");
+            await setup.renderOnce();
+            expect(ui.getState().scrollOffset).toBeGreaterThan(afterFirst);
+
+            // Scroll up reverses cleanly
+            const beforeUp = ui.getState().scrollOffset;
+            await setup.mockMouse.scroll(10, 3, "up");
+            await setup.renderOnce();
+            expect(ui.getState().scrollOffset).toBeLessThan(beforeUp);
+
+            // Clicking a visible row selects that exact repo
+            const baseOffset = ui.getState().scrollOffset;
+            // Header is row y=0, listBox starts at y=1, so y=4 is visible row index 3
+            await setup.mockMouse.click(10, 4);
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(baseOffset + 3);
         } finally {
             await setup.dispose();
         }

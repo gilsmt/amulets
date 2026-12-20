@@ -6,12 +6,15 @@ import {
     test,
     type Choice,
 } from "@anomaly/tear/mbt";
-import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
+import {
+    createTestRenderer,
+    type TestRendererSetup,
+} from "@opentui/core/testing";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mountAmuletsUI } from "../src/ui.ts";
 import type { StarredRepo } from "../src/types.ts";
+import { mountAmuletsUI } from "../src/ui/index.ts";
 
 interface Deferred<T> {
     promise: Promise<T>;
@@ -65,12 +68,13 @@ interface AppInstance {
     ui: ReturnType<typeof mountAmuletsUI>;
     cacheDir: string;
     prevCacheHome: string | undefined;
-    clonedByDir: Map<string, Set<string>>;
+    clonedByDir: Map<string, Map<string, string>>;
     pendingSyncs: PendingSync[];
     pendingClones: PendingClone[];
     nextSyncId: number;
     deletedCount: number;
     openedCount: number;
+    browserCount: number;
     exited: boolean;
 }
 
@@ -91,6 +95,7 @@ type Act =
     | { op: "submitConfigDir"; dir: string }
     | { op: "toggleProtocol" }
     | { op: "openEditor" }
+    | { op: "openBrowser" }
     | { op: "startSync" }
     | { op: "deliverSyncPage" }
     | { op: "finishSync" }
@@ -114,6 +119,7 @@ interface Snap {
     pendingClones: number;
     deletedCount: number;
     openedCount: number;
+    browserCount: number;
     frameHasSecret: boolean;
     exited: boolean;
 }
@@ -126,13 +132,13 @@ const DIR_A = "/tmp/amulets-tear-a";
 const DIR_B = "/tmp/amulets-tear-b";
 const SECRET_PAT = "ghp_tear_secret_123";
 
-function getDirSet(app: AppInstance, dir: string): Set<string> {
-    let set = app.clonedByDir.get(dir);
-    if (!set) {
-        set = new Set<string>();
-        app.clonedByDir.set(dir, set);
+function getDirMap(app: AppInstance, dir: string): Map<string, string> {
+    let map = app.clonedByDir.get(dir);
+    if (!map) {
+        map = new Map<string, string>();
+        app.clonedByDir.set(dir, map);
     }
-    return set;
+    return map;
 }
 
 const flushMicrotasks = async () => {
@@ -150,9 +156,9 @@ const appHost = host<AppInstance, Act, null, Snap>({
             height: 14,
             exitOnCtrlC: false,
         });
-        const clonedByDir = new Map<string, Set<string>>([
-            [DIR_A, new Set(["org-0/repo-0"])],
-            [DIR_B, new Set(["org-0/repo-1"])],
+        const clonedByDir = new Map<string, Map<string, string>>([
+            [DIR_A, new Map([["org-0/repo-0", `${DIR_A}/repo-0`]])],
+            [DIR_B, new Map([["org-0/repo-1", `${DIR_B}/org-0/repo-1`]])],
         ]);
         const pendingSyncs: PendingSync[] = [];
         const pendingClones: PendingClone[] = [];
@@ -168,6 +174,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
             nextSyncId: 1,
             deletedCount: 0,
             openedCount: 0,
+            browserCount: 0,
             exited: false,
         };
 
@@ -206,18 +213,19 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     pendingSyncs.push(entry);
                     return d.promise;
                 },
-                scanClonedRepos: (cloneDir, repos) => {
-                    const set = getDirSet(instance, cloneDir);
-                    const result = new Set<string>();
+                scanLocalRepos: (cloneDir, repos) => {
+                    const map = getDirMap(instance, cloneDir);
+                    const result = new Map<string, string>();
                     for (const r of repos) {
-                        if (set.has(r.fullName)) result.add(r.fullName);
+                        const path = map.get(r.fullName);
+                        if (path) result.set(r.fullName, path);
                     }
                     return result;
                 },
-                isRepoCloned: (cloneDir, repo) =>
-                    getDirSet(instance, cloneDir).has(
+                findLocalRepoPath: (cloneDir, repo) =>
+                    getDirMap(instance, cloneDir).get(
                         `${repo.owner}/${repo.name}`,
-                    ),
+                    ) ?? null,
                 cloneRepo: (repo, cfg) => {
                     const d = deferred<string>();
                     pendingClones.push({
@@ -227,14 +235,16 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     });
                     return d.promise;
                 },
-                deleteClonedRepo: async (cloneDir, repo) => {
-                    const key = `${repo.owner}/${repo.name}`;
-                    getDirSet(instance, cloneDir).delete(key);
+                deleteLocalRepo: async (cloneDir, targetPath) => {
+                    const map = getDirMap(instance, cloneDir);
+                    for (const [k, v] of map) {
+                        if (v === targetPath) map.delete(k);
+                    }
                     instance.deletedCount++;
-                    return `${cloneDir}/${key}`;
+                    return targetPath;
                 },
                 saveConfig: () => {},
-                isGhAvailable: async () => false,
+                readGhToken: async () => null,
                 detectEditor: () => ({
                     cmd: "zed",
                     args: [],
@@ -243,6 +253,9 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 }),
                 openInEditor: async () => {
                     instance.openedCount++;
+                },
+                openInBrowser: async () => {
+                    instance.browserCount++;
                 },
             },
         });
@@ -304,6 +317,9 @@ const appHost = host<AppInstance, Act, null, Snap>({
             case "openEditor":
                 app.setup.mockInput.pressKey("e");
                 break;
+            case "openBrowser":
+                app.setup.mockInput.pressKey("o");
+                break;
             case "startSync":
                 app.setup.mockInput.pressKey("r");
                 break;
@@ -320,7 +336,10 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 if (sync && !sync.aborted) {
                     const list = makeRepos(4, "repo");
                     sync.onPage?.(list, list.length, list.length);
-                    sync.deferred.resolve({ repos: list, totalCount: list.length });
+                    sync.deferred.resolve({
+                        repos: list,
+                        totalCount: list.length,
+                    });
                 }
                 break;
             }
@@ -334,10 +353,12 @@ const appHost = host<AppInstance, Act, null, Snap>({
             case "finishClone": {
                 const clone = app.pendingClones.shift();
                 if (clone) {
-                    getDirSet(app, clone.cloneDir).add(clone.repo.fullName);
-                    clone.deferred.resolve(
-                        `${clone.cloneDir}/${clone.repo.fullName}`,
+                    const dest = `${clone.cloneDir}/${clone.repo.fullName}`;
+                    getDirMap(app, clone.cloneDir).set(
+                        clone.repo.fullName,
+                        dest,
                     );
+                    clone.deferred.resolve(dest);
                 }
                 break;
             }
@@ -369,11 +390,12 @@ const appHost = host<AppInstance, Act, null, Snap>({
         const frame = app.setup.captureCharFrame();
         return {
             ...st,
-            actualClonedInDir: getDirSet(app, st.cloneDir).size,
+            actualClonedInDir: getDirMap(app, st.cloneDir).size,
             pendingSyncs: app.pendingSyncs.length,
             pendingClones: app.pendingClones.length,
             deletedCount: app.deletedCount,
             openedCount: app.openedCount,
+            browserCount: app.browserCount,
             frameHasSecret: frame.includes(SECRET_PAT),
             exited: app.exited,
         };
@@ -410,6 +432,7 @@ export default test<Act, State, { app: typeof appHost }>({
                 choice({ op: "openConfigDir" }, 2),
                 choice({ op: "toggleProtocol" }),
                 choice({ op: "openEditor" }),
+                choice({ op: "openBrowser" }),
                 choice({ op: "startSync" }, 2),
                 choice({ op: "openAuth" }),
             );
@@ -470,7 +493,11 @@ export default test<Act, State, { app: typeof appHost }>({
     },
     check(w) {
         const s = w.snapshots.app;
-        assert(!s.frameHasSecret, "pat-never-rendered", "raw PAT appeared on screen");
+        assert(
+            !s.frameHasSecret,
+            "pat-never-rendered",
+            "raw PAT appeared on screen",
+        );
         expect(s.filteredCount <= s.totalRepos, "filtered-lte-total").toEqual(
             true,
         );
@@ -484,8 +511,11 @@ export default test<Act, State, { app: typeof appHost }>({
                 `selectedIdx=${s.selectedIdx} out of [0, ${s.filteredCount})`,
             );
         }
-        // When no sync or clone is pending, UI clone count must match disk state
-        if (s.pendingSyncs === 0 && s.pendingClones === 0 && s.totalRepos === 4) {
+        if (
+            s.pendingSyncs === 0 &&
+            s.pendingClones === 0 &&
+            s.totalRepos === 4
+        ) {
             expect(s.clonedCount, "cloned-count-matches-disk").toEqual(
                 s.actualClonedInDir,
             );

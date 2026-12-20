@@ -1,0 +1,394 @@
+import { bold, dim, fg, t, type StyledText } from "@opentui/core";
+import { formatShortPath } from "../config.ts";
+import { safeRepoTargetPath } from "../git.ts";
+import type { StarredRepo } from "../types.ts";
+import type { UIState } from "./state.ts";
+import { getSelectedRepo } from "./state.ts";
+import type { ThemePalette } from "./theme.ts";
+
+interface MeasuredText {
+    readonly text: string;
+    readonly width: number;
+}
+
+function measureAndTruncate(str: string, maxWidth: number): MeasuredText {
+    if (maxWidth <= 0) return { text: "", width: 0 };
+    const fullWidth = Bun.stringWidth(str);
+    if (fullWidth <= maxWidth) return { text: str, width: fullWidth };
+    if (maxWidth === 1) return { text: "…", width: 1 };
+
+    let out = "";
+    let width = 0;
+    for (const ch of str) {
+        const chWidth = Bun.stringWidth(ch);
+        if (width + chWidth > maxWidth - 1) break;
+        out += ch;
+        width += chWidth;
+    }
+    return { text: `${out}…`, width: width + 1 };
+}
+
+function truncate(str: string, maxWidth: number): string {
+    return measureAndTruncate(str, maxWidth).text;
+}
+
+function padToWidth(
+    str: string,
+    targetWidth: number,
+    align: "start" | "end" = "end",
+): string {
+    const { text, width } = measureAndTruncate(str, targetWidth);
+    if (width >= targetWidth) return text;
+    const pad = " ".repeat(targetWidth - width);
+    return align === "start" ? pad + text : text + pad;
+}
+
+function formatStars(count: number): string {
+    if (count >= 1000) {
+        return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+    }
+    return String(count);
+}
+
+function mutedText(text: string, theme: ThemePalette) {
+    return theme.hasSurfaceTint
+        ? fg(theme.muted)(text)
+        : dim(fg(theme.text)(text));
+}
+
+export function formatHeader(
+    state: UIState,
+    width: number,
+    theme: ThemePalette,
+): StyledText {
+    const safeWidth = Math.max(20, width);
+    const userPart = state.session ? `@${state.session.login}` : "signed out";
+    const countPart =
+        state.filteredIndices.length === state.repos.length
+            ? `${state.repos.length}`
+            : `${state.filteredIndices.length}/${state.repos.length}`;
+    const localPart = `${state.localRepos.size} local`;
+    const dirPart = `${formatShortPath(state.config.cloneDir)} (${state.config.protocol})`;
+    const syncPart = state.sync ? ` · syncing ${state.sync.progress}` : "";
+
+    const leftText = ` amulets · ${userPart}`;
+    const rightText = ` ${countPart} ★ · ${localPart} · ${dirPart}${syncPart} `;
+    const leftWidth = Bun.stringWidth(leftText);
+    const availableRight = Math.max(0, safeWidth - leftWidth);
+    const rightMeasured = measureAndTruncate(rightText, availableRight);
+    const spacer =
+        availableRight > rightMeasured.width
+            ? " ".repeat(availableRight - rightMeasured.width)
+            : "";
+
+    return t`${bold(fg(theme.accent)(" amulets"))}${mutedText(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}${mutedText(spacer + rightMeasured.text, theme)}`;
+}
+
+interface FormatRowOptions {
+    readonly isSelected: boolean;
+    readonly isCloned: boolean;
+    readonly isBusy: boolean;
+    readonly width: number;
+    readonly theme: ThemePalette;
+}
+
+export function formatRow(
+    repo: StarredRepo,
+    opts: FormatRowOptions,
+): StyledText {
+    const { isSelected, isCloned, isBusy, width, theme } = opts;
+    const cursor = isSelected ? "❯ " : "  ";
+    const marker = isBusy ? "◌ " : isCloned ? "● " : "  ";
+    const markerColor = isBusy
+        ? theme.yellow
+        : isCloned
+          ? theme.green
+          : theme.muted;
+
+    const fixedPrefix = 4;
+    const showLang = width >= 64;
+    const showStars = width >= 50;
+    const langWidth = showLang ? 12 : 0;
+    const starsWidth = showStars ? 7 : 0;
+    const nameWidth = Math.min(
+        36,
+        Math.max(
+            18,
+            Math.floor((width - fixedPrefix - langWidth - starsWidth) * 0.45),
+        ),
+    );
+    const gaps = (showLang ? 1 : 0) + (showStars ? 1 : 0) + 1;
+    const descWidth = Math.max(
+        0,
+        width - fixedPrefix - nameWidth - langWidth - starsWidth - gaps,
+    );
+
+    const nameCol = padToWidth(repo.fullName, nameWidth, "end");
+    const langCol = showLang
+        ? ` ${padToWidth(repo.language || "-", langWidth, "end")}`
+        : "";
+    const starsCol = showStars
+        ? ` ${padToWidth(`★${formatStars(repo.stars)}`, starsWidth, "start")}`
+        : "";
+
+    let descCol = "";
+    let descUsed = 0;
+    if (descWidth > 4) {
+        const normalized = repo.description.replace(/\s+/g, " ").trim();
+        const measured = measureAndTruncate(normalized, descWidth);
+        descCol = ` ${measured.text}`;
+        descUsed = measured.width + 1;
+    }
+
+    const usedWidth =
+        fixedPrefix +
+        nameWidth +
+        (showLang ? langWidth + 1 : 0) +
+        (showStars ? starsWidth + 1 : 0) +
+        descUsed;
+    const trailingPad =
+        isSelected && width > usedWidth ? " ".repeat(width - usedWidth) : "";
+
+    const cursorSpan = isSelected
+        ? fg(theme.accent)(cursor)
+        : mutedText(cursor, theme);
+    const nameSpan = isSelected
+        ? bold(fg(theme.text)(nameCol))
+        : fg(theme.text)(nameCol);
+
+    return t`${cursorSpan}${fg(markerColor)(marker)}${nameSpan}${mutedText(langCol, theme)}${fg(theme.yellow)(starsCol)}${dim(mutedText(descCol + trailingPad, theme))}`;
+}
+
+export function formatStaticView(
+    state: UIState,
+    theme: ThemePalette,
+): Array<string | StyledText> | null {
+    if (state.mode.kind === "auth") {
+        const ghLabel = state.mode.checkingGh
+            ? mutedText("checking gh…", theme)
+            : state.mode.ghToken
+              ? fg(theme.green)("gh detected")
+              : mutedText("gh not found", theme);
+        const deviceLabel = state.mode.hasClientId
+            ? fg(theme.green)("client_id configured")
+            : fg(theme.yellow)("set AMULETS_GITHUB_CLIENT_ID");
+        return [
+            "",
+            t`  ${bold(fg(theme.accent)("GitHub Authentication"))}`,
+            "",
+            t`  ${fg(theme.text)("Current:")} ${state.session ? fg(theme.green)(`@${state.session.login} (${state.session.source})`) : fg(theme.yellow)("not signed in")}`,
+            "",
+            t`  ${bold(fg(theme.text)("[1 / g]"))} ${fg(theme.text)("Use GitHub CLI token (")}${ghLabel}${fg(theme.text)(")")}`,
+            t`  ${bold(fg(theme.text)("[2 / d]"))} ${fg(theme.text)("OAuth Device Flow (")}${deviceLabel}${fg(theme.text)(")")}`,
+            t`  ${bold(fg(theme.text)("[3 / t]"))} ${fg(theme.text)("Enter Personal Access Token (saved in OS Keychain)")}`,
+            t`  ${bold(fg(theme.text)("[4 / x]"))} ${fg(theme.text)("Sign out (remove stored Keychain token)")}`,
+            "",
+            t`  ${mutedText("Esc to cancel", theme)}`,
+        ];
+    }
+
+    if (state.mode.kind === "auth-device") {
+        return [
+            "",
+            t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
+            "",
+            t`  ${fg(theme.text)("1. Open:")}  ${bold(fg(theme.text)(state.mode.device.verificationUri))}`,
+            t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(state.mode.device.userCode))}`,
+            "",
+            t`  ${mutedText("Waiting for browser authorization… (Esc to cancel)", theme)}`,
+        ];
+    }
+
+    if (!state.session && state.repos.length === 0) {
+        return [
+            "",
+            t`  ${bold(fg(theme.yellow)("Not signed in to GitHub."))}`,
+            "",
+            t`  ${fg(theme.text)("Press")} ${bold(fg(theme.accent)("a"))} ${fg(theme.text)("to authenticate via gh CLI, Device Flow, or PAT.")}`,
+        ];
+    }
+
+    if (state.filteredIndices.length === 0) {
+        const message = state.sync
+            ? "Fetching starred repositories…"
+            : state.query.length > 0
+              ? `No starred repositories match "${state.query}"`
+              : "No starred repositories found.";
+        return ["", t`  ${mutedText(message, theme)}`];
+    }
+
+    return null;
+}
+
+interface FormattedPromptBar {
+    readonly showInput: boolean;
+    readonly prefix: StyledText | "";
+    readonly status: StyledText | "";
+    readonly placeholder: string;
+}
+
+export function formatPromptBar(
+    state: UIState,
+    width: number,
+    editorLabel: string,
+    theme: ThemePalette,
+): FormattedPromptBar {
+    const safeWidth = Math.max(20, width);
+
+    if (state.mode.kind === "filter") {
+        return {
+            showInput: true,
+            prefix: t`${bold(fg(theme.accent)(" / "))}`,
+            status: "",
+            placeholder: "filter by owner/repo, language, or description",
+        };
+    }
+
+    if (state.mode.kind === "config-dir") {
+        return {
+            showInput: true,
+            prefix: t`${bold(fg(theme.accent)(" dir: "))}`,
+            status: "",
+            placeholder: "~/Downloads",
+        };
+    }
+
+    if (state.mode.kind === "auth-pat") {
+        const tokenLen = state.mode.token.length;
+        const hint = " hidden · ↵ save · esc cancel";
+        const maxBullets = Math.max(1, safeWidth - 9 - hint.length);
+        const bullets = "•".repeat(Math.min(tokenLen, maxBullets));
+        return {
+            showInput: false,
+            prefix: t`${bold(fg(theme.accent)(" token: "))}`,
+            status:
+                tokenLen > 0
+                    ? t`${fg(theme.text)(bullets)}${mutedText(hint, theme)}`
+                    : t`${mutedText("paste or type token (hidden) · ↵ save · esc cancel", theme)}`,
+            placeholder: "",
+        };
+    }
+
+    if (state.mode.kind === "confirm-delete") {
+        const shortTarget = truncate(
+            formatShortPath(state.mode.targetPath),
+            Math.max(10, safeWidth - 36),
+        );
+        return {
+            showInput: false,
+            prefix: t`${bold(fg(theme.red)(" delete "))}`,
+            status: t`${fg(theme.text)(shortTarget)}${fg(theme.red)("? [y/↵] yes  [n/esc] no")}`,
+            placeholder: "",
+        };
+    }
+
+    const queryPrefix = state.query.length > 0 ? ` /${state.query} ` : "";
+    const prefix = queryPrefix ? t`${fg(theme.accent)(queryPrefix)}` : "";
+    const remaining = Math.max(10, safeWidth - Bun.stringWidth(queryPrefix));
+
+    if (state.status) {
+        const text = truncate(` ${state.status.text}`, remaining);
+        const styled =
+            state.status.tone === "ok"
+                ? fg(theme.green)(text)
+                : state.status.tone === "warn"
+                  ? fg(theme.yellow)(text)
+                  : state.status.tone === "error"
+                    ? fg(theme.red)(text)
+                    : mutedText(text, theme);
+        return {
+            showInput: false,
+            prefix,
+            status: t`${styled}`,
+            placeholder: "",
+        };
+    }
+
+    const selected = getSelectedRepo(state);
+    if (!selected) {
+        return { showInput: false, prefix, status: "", placeholder: "" };
+    }
+
+    const localPath = state.localRepos.get(selected.fullName);
+    if (localPath) {
+        const actions = `  [e] ${editorLabel}  [o] github  [↵] delete`;
+        const maxPrefix = Math.max(
+            10,
+            remaining - Bun.stringWidth(actions) - 1,
+        );
+        const pathLabel = truncate(
+            ` ● ${formatShortPath(localPath)}`,
+            maxPrefix,
+        );
+        return {
+            showInput: false,
+            prefix,
+            status: t`${fg(theme.green)(pathLabel)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${fg(theme.accent)("[o] github")}  ${mutedText("[↵] delete", theme)}`,
+            placeholder: "",
+        };
+    }
+
+    const target = safeRepoTargetPath(state.config.cloneDir, selected);
+    if (!target) {
+        return {
+            showInput: false,
+            prefix,
+            status: t`${fg(theme.red)(truncate(` invalid repository path: ${selected.fullName}`, remaining))}`,
+            placeholder: "",
+        };
+    }
+
+    const githubHint = "  [o] github";
+    const cloneHint = truncate(
+        ` [↵] clone → ${formatShortPath(target)}`,
+        Math.max(10, remaining - Bun.stringWidth(githubHint) - 1),
+    );
+    return {
+        showInput: false,
+        prefix,
+        status: t`${mutedText(cloneHint, theme)}  ${fg(theme.accent)("[o] github")}`,
+        placeholder: "",
+    };
+}
+
+export function formatFooter(
+    state: UIState,
+    width: number,
+    editorLabel: string,
+    theme: ThemePalette,
+): StyledText {
+    const safeWidth = Math.max(20, width);
+    const selected = getSelectedRepo(state);
+    const isSelectedCloned = selected
+        ? state.localRepos.has(selected.fullName)
+        : false;
+
+    let hints: string;
+    switch (state.mode.kind) {
+        case "filter":
+            hints = " ↵ keep · ↑/↓ move · esc clear";
+            break;
+        case "confirm-delete":
+            hints = " y/↵ confirm delete · n/esc cancel";
+            break;
+        case "config-dir":
+            hints = " ↵ save directory · esc cancel";
+            break;
+        case "auth":
+            hints = " 1/g gh · 2/d device · 3/t pat · 4/x logout · esc back";
+            break;
+        case "auth-pat":
+            hints = " ↵ save token to keychain · esc cancel";
+            break;
+        case "auth-device":
+            hints = " waiting for GitHub · esc cancel";
+            break;
+        default:
+            hints = isSelectedCloned
+                ? ` ↑/↓ move · e ${editorLabel} · o github · ↵/␣ delete · / filter · c dir · p proto · r sync · a auth · q quit`
+                : " ↑/↓ move · ↵/␣ clone · o github · / filter · c dir · p proto · r sync · a auth · q quit";
+            break;
+    }
+
+    return t`${mutedText(padToWidth(hints, safeWidth, "end"), theme)}`;
+}

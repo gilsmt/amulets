@@ -37,10 +37,10 @@ export interface StarCache {
     readonly repos: StarredRepo[];
 }
 
-export interface DeviceCodeResponse {
-    readonly device_code: string;
-    readonly user_code: string;
-    readonly verification_uri: string;
-    readonly expires_in: number;
+export interface DeviceCode {
+    readonly deviceCode: string;
+    readonly userCode: string;
+    readonly verificationUri: string;
+    readonly expiresIn: number;
     readonly interval: number;
 }

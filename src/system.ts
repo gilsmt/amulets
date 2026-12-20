@@ -1,12 +1,23 @@
-import { existsSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
-import type { CliRenderer } from "@opentui/core";
+import { existsSync, statSync } from "node:fs";
+import { basename, isAbsolute, sep } from "node:path";
 
 export interface EditorCommand {
     readonly cmd: string;
     readonly args: readonly string[];
     readonly label: string;
     readonly isTerminal: boolean;
+}
+
+interface DetectEditorOptions {
+    env?: Record<string, string | undefined>;
+    which?: (bin: string) => string | null;
+    pathExists?: (path: string) => boolean;
+    platform?: NodeJS.Platform;
+}
+
+export interface TerminalHooks {
+    suspend?: () => Promise<void>;
+    resume?: () => Promise<void>;
 }
 
 const TERMINAL_EDITORS = new Set([
@@ -114,18 +125,20 @@ function isCommandAvailable(
     which: (bin: string) => string | null,
     pathExists: (path: string) => boolean,
 ): boolean {
-    if (isAbsolute(cmd) || cmd.includes("/")) {
+    if (isAbsolute(cmd) || cmd.includes("/") || cmd.includes(sep)) {
         return pathExists(cmd);
     }
     return which(cmd) !== null;
 }
 
 export function detectEditor(
-    env: Record<string, string | undefined> = process.env,
-    which: (bin: string) => string | null = (bin) => Bun.which(bin),
-    pathExists: (path: string) => boolean = existsSync,
-    platform: NodeJS.Platform = process.platform,
+    options: DetectEditorOptions = {},
 ): EditorCommand | null {
+    const env = options.env ?? process.env;
+    const which = options.which ?? ((bin) => Bun.which(bin));
+    const pathExists = options.pathExists ?? existsSync;
+    const platform = options.platform ?? process.platform;
+
     for (const raw of [env.VISUAL, env.EDITOR]) {
         if (!raw || raw.trim().length === 0) continue;
         const parsed = parseEditorCommand(raw);
@@ -158,37 +171,75 @@ export function detectEditor(
 export async function openInEditor(
     targetPath: string,
     editor: EditorCommand,
-    renderer?: CliRenderer,
+    hooks?: TerminalHooks,
 ): Promise<void> {
-    if (!existsSync(targetPath)) {
+    let isDir: boolean;
+    try {
+        isDir = statSync(targetPath).isDirectory();
+    } catch {
+        isDir = false;
+    }
+    if (!isDir) {
         throw new Error(`Directory not found: ${targetPath}`);
     }
 
     const argv = [editor.cmd, ...editor.args, targetPath];
 
     if (editor.isTerminal) {
-        if (renderer) {
-            await renderer.suspend();
-        }
+        await hooks?.suspend?.();
         try {
-            const result = Bun.spawnSync(argv, {
+            const proc = Bun.spawn(argv, {
                 stdin: "inherit",
                 stdout: "inherit",
                 stderr: "inherit",
             });
-            if (result.exitCode !== 0) {
-                throw new Error(
-                    `${editor.label} exited with code ${result.exitCode}`,
-                );
+            const exitCode = await proc.exited;
+            if (exitCode !== 0) {
+                throw new Error(`${editor.label} exited with code ${exitCode}`);
             }
         } finally {
-            if (renderer) {
-                await renderer.resume();
-            }
+            await hooks?.resume?.();
         }
         return;
     }
 
+    const proc = Bun.spawn(argv, {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+    });
+    proc.unref();
+}
+
+export function buildBrowserCommand(
+    rawUrl: string,
+    platform: NodeJS.Platform = process.platform,
+): string[] {
+    let parsed: URL;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new Error(`Invalid URL: ${rawUrl}`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error(`Refusing non-HTTP URL: ${rawUrl}`);
+    }
+    const url = parsed.toString();
+
+    if (platform === "darwin") {
+        return ["open", url];
+    }
+    if (platform === "win32") {
+        return ["rundll32.exe", "url.dll,FileProtocolHandler", url];
+    }
+    return ["xdg-open", url];
+}
+
+export async function openInBrowser(
+    url: string,
+    platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+    const argv = buildBrowserCommand(url, platform);
     const proc = Bun.spawn(argv, {
         stdin: "ignore",
         stdout: "ignore",

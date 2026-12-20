@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { detectEditor, parseEditorCommand } from "../src/editor.ts";
+import { getRepoWebUrl } from "../src/github.ts";
+import {
+    buildBrowserCommand,
+    detectEditor,
+    parseEditorCommand,
+} from "../src/system.ts";
+import { buildThemePalette } from "../src/ui/theme.ts";
 
 describe("editor detection", () => {
     test("prefers VISUAL over EDITOR when both are available", () => {
-        const detected = detectEditor(
-            { VISUAL: "code --wait", EDITOR: "nvim" },
-            (bin) =>
+        const detected = detectEditor({
+            env: { VISUAL: "code --wait", EDITOR: "nvim" },
+            which: (bin) =>
                 bin === "code" || bin === "nvim" ? `/usr/bin/${bin}` : null,
-            () => false,
-            "linux",
-        );
+            pathExists: () => false,
+            platform: "linux",
+        });
         expect(detected).toEqual({
             cmd: "code",
             args: ["--wait"],
@@ -19,12 +25,12 @@ describe("editor detection", () => {
     });
 
     test("skips stale VISUAL/EDITOR missing from PATH", () => {
-        const detected = detectEditor(
-            { VISUAL: "missing-editor", EDITOR: "code -w" },
-            (bin) => (bin === "nvim" ? "/opt/homebrew/bin/nvim" : null),
-            () => false,
-            "linux",
-        );
+        const detected = detectEditor({
+            env: { VISUAL: "missing-editor", EDITOR: "code -w" },
+            which: (bin) => (bin === "nvim" ? "/opt/homebrew/bin/nvim" : null),
+            pathExists: () => false,
+            platform: "linux",
+        });
         expect(detected).toEqual({
             cmd: "nvim",
             args: [],
@@ -54,12 +60,13 @@ describe("editor detection", () => {
     });
 
     test("falls back to macOS .app bundle in priority order over lower-priority CLI shim", () => {
-        const detected = detectEditor(
-            { EDITOR: "code -w" },
-            (bin) => (bin === "cursor" ? "/opt/homebrew/bin/cursor" : null),
-            (path) => path === "/Applications/Zed.app",
-            "darwin",
-        );
+        const detected = detectEditor({
+            env: { EDITOR: "code -w" },
+            which: (bin) =>
+                bin === "cursor" ? "/opt/homebrew/bin/cursor" : null,
+            pathExists: (path) => path === "/Applications/Zed.app",
+            platform: "darwin",
+        });
         expect(detected).toEqual({
             cmd: "open",
             args: ["-a", "/Applications/Zed.app"],
@@ -70,12 +77,79 @@ describe("editor detection", () => {
 
     test("returns null when no editor is available", () => {
         expect(
-            detectEditor(
-                {},
-                () => null,
-                () => false,
-                "linux",
-            ),
+            detectEditor({
+                env: {},
+                which: () => null,
+                pathExists: () => false,
+                platform: "linux",
+            }),
         ).toBeNull();
+    });
+});
+
+describe("browser opener", () => {
+    test("builds platform-specific opener commands for safe HTTP/HTTPS URLs", () => {
+        expect(
+            buildBrowserCommand("https://github.com/trycompai/comp", "darwin"),
+        ).toEqual(["open", "https://github.com/trycompai/comp"]);
+        expect(
+            buildBrowserCommand("https://github.com/trycompai/comp", "linux"),
+        ).toEqual(["xdg-open", "https://github.com/trycompai/comp"]);
+        expect(
+            buildBrowserCommand("https://github.com/trycompai/comp", "win32"),
+        ).toEqual([
+            "rundll32.exe",
+            "url.dll,FileProtocolHandler",
+            "https://github.com/trycompai/comp",
+        ]);
+    });
+
+    test("rejects non-HTTP URLs and unsafe GitHub repo segments", () => {
+        expect(() => buildBrowserCommand("file:///etc/passwd")).toThrow();
+        expect(() => buildBrowserCommand("javascript:alert(1)")).toThrow();
+        expect(getRepoWebUrl({ owner: "trycompai", name: "comp" })).toBe(
+            "https://github.com/trycompai/comp",
+        );
+        expect(() =>
+            getRepoWebUrl({ owner: "../evil", name: "repo" }),
+        ).toThrow();
+    });
+});
+
+describe("terminal-native theme palette", () => {
+    test("defaults to terminal default foreground and ANSI indexed slots", () => {
+        const theme = buildThemePalette();
+        expect(theme.hasSurfaceTint).toBe(false);
+        expect(theme.text.intent).toBe("default");
+        expect(theme.accent.intent).toBe("indexed");
+        expect(theme.accent.slot).toBe(6);
+        expect(theme.green.intent).toBe("indexed");
+        expect(theme.green.slot).toBe(2);
+        expect(theme.yellow.intent).toBe("indexed");
+        expect(theme.yellow.slot).toBe(3);
+        expect(theme.red.intent).toBe("indexed");
+        expect(theme.red.slot).toBe(1);
+        expect(theme.chromeBg).toBe("transparent");
+        expect(theme.selectedBg).toBe("transparent");
+    });
+
+    test("derives subtle surface tints from dark and light OSC terminal colors", () => {
+        const dark = buildThemePalette({
+            defaultForeground: "#e2e8f0",
+            defaultBackground: "#101419",
+            palette: [],
+        });
+        expect(dark.hasSurfaceTint).toBe(true);
+        expect(dark.chromeBg).not.toBe("transparent");
+        expect(dark.selectedBg).not.toBe("transparent");
+
+        const light = buildThemePalette({
+            defaultForeground: "#1e293b",
+            defaultBackground: "#fafafa",
+            highlightBackground: "#dbeafe",
+            palette: [],
+        });
+        expect(light.hasSurfaceTint).toBe(true);
+        expect(light.selectedBg).not.toBe("transparent");
     });
 });

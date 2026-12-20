@@ -1,9 +1,32 @@
 import type { StarredRepo } from "./types.ts";
 
+interface IndexedRepo {
+    readonly fullName: string;
+    readonly name: string;
+    readonly language: string;
+    readonly description: string;
+}
+
+const searchIndexCache = new WeakMap<readonly StarredRepo[], IndexedRepo[]>();
+
+function getSearchIndex(repos: readonly StarredRepo[]): IndexedRepo[] {
+    let indexed = searchIndexCache.get(repos);
+    if (!indexed || indexed.length !== repos.length) {
+        indexed = repos.map((repo) => ({
+            fullName: repo.fullName.toLowerCase(),
+            name: repo.name.toLowerCase(),
+            language: repo.language.toLowerCase(),
+            description: repo.description.toLowerCase(),
+        }));
+        searchIndexCache.set(repos, indexed);
+    }
+    return indexed;
+}
+
 /**
- * Fast multi-token scorer over thousands of starred repos.
- * Supports space-separated terms that must all match name, language, or description.
- * Returns matched indices sorted by relevance (stable by original starred order).
+ * Multi-token relevance scorer over thousands of starred repos.
+ * Space-separated terms must all match name, language, or description.
+ * Returns matched indices sorted by relevance (stable by starred order).
  */
 export function filterRepos(
     repos: readonly StarredRepo[],
@@ -17,35 +40,32 @@ export function filterRepos(
     }
 
     const tokens = trimmed.split(/\s+/);
+    const indexed = getSearchIndex(repos);
     const scored: Array<{ index: number; score: number }> = [];
 
-    for (let i = 0; i < repos.length; i++) {
-        const repo = repos[i];
+    for (let i = 0; i < indexed.length; i++) {
+        const repo = indexed[i];
         if (!repo) continue;
-        const fullName = repo.fullName.toLowerCase();
-        const name = repo.name.toLowerCase();
-        const language = repo.language.toLowerCase();
-        const description = repo.description.toLowerCase();
 
         let totalScore = 0;
         let matched = true;
 
         for (const token of tokens) {
-            if (name === token) {
+            if (repo.name === token) {
                 totalScore += 100;
-            } else if (name.startsWith(token)) {
+            } else if (repo.name.startsWith(token)) {
                 totalScore += 60;
-            } else if (fullName.startsWith(token)) {
+            } else if (repo.fullName.startsWith(token)) {
                 totalScore += 50;
-            } else if (name.includes(token)) {
+            } else if (repo.name.includes(token)) {
                 totalScore += 40;
-            } else if (fullName.includes(token)) {
+            } else if (repo.fullName.includes(token)) {
                 totalScore += 30;
-            } else if (language === token) {
+            } else if (repo.language === token) {
                 totalScore += 25;
-            } else if (language.startsWith(token)) {
+            } else if (repo.language.startsWith(token)) {
                 totalScore += 20;
-            } else if (description.includes(token)) {
+            } else if (repo.description.includes(token)) {
                 totalScore += 10;
             } else {
                 matched = false;

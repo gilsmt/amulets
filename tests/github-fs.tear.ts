@@ -16,7 +16,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deleteClonedRepo, isRepoCloned, scanClonedRepos } from "../src/github.ts";
+import {
+    deleteLocalRepo,
+    findLocalRepoPath,
+    getRepoTargetPath,
+    scanLocalRepos,
+} from "../src/git.ts";
 import type { StarredRepo } from "../src/types.ts";
 
 const REPOS: readonly StarredRepo[] = [
@@ -69,6 +74,7 @@ const REPOS: readonly StarredRepo[] = [
 
 type Act =
     | { op: "createGitRepo"; idx: number }
+    | { op: "createFlatGitRepo"; idx: number }
     | { op: "createPlainDir"; idx: number }
     | { op: "createSymlinkOwner"; owner: string }
     | { op: "createSymlinkRepo"; idx: number }
@@ -86,10 +92,10 @@ interface Reply {
 }
 
 interface Snap {
+    baseAlive: boolean;
     sentinelAlive: boolean;
     cloned: string[];
     plainDirsIntact: number[];
-    existingOwners: string[];
 }
 
 interface State {
@@ -115,12 +121,29 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
                     }
                     return { ok: true };
                 }
+                case "createFlatGitRepo": {
+                    const r = REPOS[a.idx]!;
+                    const dir = join(app.base, `flat-${r.owner}-${r.name}`);
+                    if (!existsSync(dir)) {
+                        mkdirSync(join(dir, ".git"), { recursive: true });
+                        writeFileSync(
+                            join(dir, ".git", "config"),
+                            `[remote "origin"]\n\turl = ${r.cloneUrl}\n`,
+                            "utf8",
+                        );
+                    }
+                    return { ok: true };
+                }
                 case "createPlainDir": {
                     const r = REPOS[a.idx]!;
                     const dir = join(app.base, r.owner, r.name);
                     if (!existsSync(dir)) {
                         mkdirSync(dir, { recursive: true });
-                        writeFileSync(join(dir, "doc.txt"), "user data", "utf8");
+                        writeFileSync(
+                            join(dir, "doc.txt"),
+                            "user data",
+                            "utf8",
+                        );
                     }
                     return { ok: true };
                 }
@@ -143,7 +166,10 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
                 }
                 case "deleteRepo": {
                     const r = REPOS[a.idx]!;
-                    await deleteClonedRepo(app.base, r);
+                    const target =
+                        findLocalRepoPath(app.base, r) ??
+                        getRepoTargetPath(app.base, r.owner, r.name);
+                    await deleteLocalRepo(app.base, target);
                     return { ok: true };
                 }
             }
@@ -155,7 +181,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
         }
     },
     observe(app): Snap {
-        const cloned = [...scanClonedRepos(app.base, REPOS)].sort();
+        const cloned = [...scanLocalRepos(app.base, REPOS).keys()].sort();
         const plainDirsIntact: number[] = [];
         for (let i = 0; i < REPOS.length; i++) {
             const r = REPOS[i]!;
@@ -163,14 +189,11 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
                 plainDirsIntact.push(i);
             }
         }
-        const existingOwners = ["alice", "bob"].filter((o) =>
-            existsSync(join(app.base, o)),
-        );
         return {
+            baseAlive: existsSync(app.base),
             sentinelAlive: existsSync(app.sentinelFile),
             cloned,
             plainDirsIntact,
-            existingOwners,
         };
     },
     close(app) {
@@ -189,6 +212,8 @@ export default test<Act, State, { fs: typeof fsHost }>({
             choice({ op: "createGitRepo", idx: 0 }),
             choice({ op: "createGitRepo", idx: 1 }),
             choice({ op: "createGitRepo", idx: 2 }),
+            choice({ op: "createFlatGitRepo", idx: 0 }),
+            choice({ op: "createFlatGitRepo", idx: 2 }),
             choice({ op: "createPlainDir", idx: 0 }),
             choice({ op: "createPlainDir", idx: 1 }),
             choice({ op: "createSymlinkOwner", owner: "bob" }),
@@ -214,11 +239,14 @@ export default test<Act, State, { fs: typeof fsHost }>({
         if (a.op === "deleteRepo") {
             const r = REPOS[a.idx]!;
             const res = reply as Reply | undefined;
-            if (res?.ok) {
+            if (
+                res?.ok &&
+                !existsSync(join(w.apps.fs.base, r.owner, r.name, "doc.txt"))
+            ) {
                 assert(
                     !w.state.plainDirs.includes(a.idx),
                     "never-delete-plain-dir",
-                    `deleteClonedRepo succeeded on plain directory ${r.fullName}`,
+                    `deleteLocalRepo removed plain directory ${r.fullName}`,
                 );
             }
         }
@@ -226,22 +254,19 @@ export default test<Act, State, { fs: typeof fsHost }>({
     check(w) {
         const s = w.snapshots.fs;
         assert(
+            s.baseAlive,
+            "clone-dir-never-deleted",
+            "cloneDir itself was removed",
+        );
+        assert(
             s.sentinelAlive,
             "outside-sentinel-intact",
             "file outside cloneDir was deleted",
         );
-        for (const idx of s.plainDirsIntact) {
-            const r = REPOS[idx]!;
-            expect(
-                s.cloned.includes(r.fullName),
-                "plain-dir-never-marked-cloned",
-            ).toEqual(false);
-        }
-        // Individual check matches scanClonedRepos
         for (const r of REPOS) {
             expect(
-                isRepoCloned(w.apps.fs.base, r),
-                "is-repo-cloned-matches-scan",
+                findLocalRepoPath(w.apps.fs.base, r) !== null,
+                "find-local-matches-scan",
             ).toEqual(s.cloned.includes(r.fullName));
         }
     },

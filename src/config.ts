@@ -1,28 +1,22 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type { AppConfig } from "./types.ts";
 
 function xdgDir(
     envVar: "XDG_CONFIG_HOME" | "XDG_CACHE_HOME",
     fallbackDir: string,
 ): string {
-    const xdg = process.env[envVar];
-    return xdg && xdg.length > 0
-        ? join(xdg, "amulets")
-        : join(homedir(), fallbackDir, "amulets");
+    const xdg = process.env[envVar]?.trim();
+    return xdg ? join(xdg, "amulets") : join(homedir(), fallbackDir, "amulets");
 }
 
-function getConfigDir(): string {
-    return xdgDir("XDG_CONFIG_HOME", ".config");
+function getConfigPath(): string {
+    return join(xdgDir("XDG_CONFIG_HOME", ".config"), "config.json");
 }
 
 export function getCacheDir(): string {
     return xdgDir("XDG_CACHE_HOME", ".cache");
-}
-
-function getConfigPath(): string {
-    return join(getConfigDir(), "config.json");
 }
 
 export function getCachePath(login: string): string {
@@ -30,40 +24,51 @@ export function getCachePath(login: string): string {
     return join(getCacheDir(), `stars-${safeLogin}.json`);
 }
 
-function defaultConfig(): AppConfig {
-    return {
-        cloneDir: join(homedir(), "Downloads"),
-        protocol: "https",
-        shallow: false,
-    };
-}
-
 export function expandPath(input: string): string {
     const trimmed = input.trim();
     if (trimmed.length === 0) {
         throw new Error("Cannot expand an empty path");
     }
-    if (trimmed === "~") return homedir();
-    if (trimmed.startsWith("~/")) return join(homedir(), trimmed.slice(2));
+    if (trimmed === "~") return resolve(homedir());
+    if (trimmed.startsWith("~/") || trimmed.startsWith(`~${sep}`)) {
+        return resolve(join(homedir(), trimmed.slice(2)));
+    }
     return resolve(trimmed);
 }
 
 export function formatShortPath(absPath: string): string {
     const home = homedir();
     if (absPath === home) return "~";
-    if (absPath.startsWith(`${home}/`))
+    if (absPath.startsWith(`${home}${sep}`) || absPath.startsWith(`${home}/`)) {
         return `~/${absPath.slice(home.length + 1)}`;
+    }
     return absPath;
 }
 
+export function writeJsonAtomic(
+    filePath: string,
+    payload: unknown,
+    pretty = false,
+): void {
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+    const serialized = pretty
+        ? `${JSON.stringify(payload, null, 2)}\n`
+        : JSON.stringify(payload);
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmpPath, filePath);
+}
+
 export function loadConfig(): AppConfig {
-    const fallback = defaultConfig();
-    const path = getConfigPath();
-    if (!existsSync(path)) return fallback;
+    const fallback: AppConfig = {
+        cloneDir: resolve(join(homedir(), "Downloads")),
+        protocol: "https",
+        shallow: false,
+    };
 
     try {
         const raw = JSON.parse(
-            readFileSync(path, "utf8"),
+            readFileSync(getConfigPath(), "utf8"),
         ) as Partial<AppConfig>;
         return {
             cloneDir:
@@ -85,51 +90,11 @@ export function loadConfig(): AppConfig {
 }
 
 export function saveConfig(config: AppConfig): void {
-    const path = getConfigPath();
-    mkdirSync(dirname(path), { recursive: true });
     const payload: AppConfig = {
         cloneDir: expandPath(config.cloneDir),
         protocol: config.protocol,
         shallow: config.shallow,
         ...(config.clientId ? { clientId: config.clientId } : {}),
     };
-    writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-}
-
-export function getRepoTargetPath(
-    cloneDir: string,
-    owner: string,
-    name: string,
-): string {
-    if (
-        !owner ||
-        !name ||
-        owner.includes("/") ||
-        owner.includes("\\") ||
-        name.includes("/") ||
-        name.includes("\\")
-    ) {
-        throw new Error(`Invalid repository path segment: ${owner}/${name}`);
-    }
-    if (owner === "." || owner === ".." || name === "." || name === "..") {
-        throw new Error(`Unsafe repository path segment: ${owner}/${name}`);
-    }
-    const base = resolve(expandPath(cloneDir));
-    const target = resolve(base, owner, name);
-    assertContainedPath(base, target);
-    return target;
-}
-
-export function assertContainedPath(baseDir: string, targetPath: string): void {
-    const base = resolve(expandPath(baseDir));
-    const target = resolve(targetPath);
-    const rel = relative(base, target);
-    if (
-        rel.length === 0 ||
-        isAbsolute(rel) ||
-        rel === ".." ||
-        rel.startsWith(`..${sep}`)
-    ) {
-        throw new Error(`Refusing path outside clone directory: ${target}`);
-    }
+    writeJsonAtomic(getConfigPath(), payload, true);
 }

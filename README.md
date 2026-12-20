@@ -12,7 +12,8 @@ amulets is a minimal TUI for browsing your GitHub starred projects, cloning the 
 - **Instant startup**: remembers your stars locally so reopening amulets feels immediate, and streams updates in as they load.
 - **Effortless sign-in**: works right away with your existing GitHub login, or save a token securely in your system keychain.
 - **One tap to clone or remove**: clone any starred repo with a single keypress, and remove it just as easily with confirmation.
-- **Opens in your editor**: jump straight from a cloned repo into Zed, VS Code, Cursor, Neovim, or your preferred editor.
+- **Opens in your editor or browser**: jump straight into Zed, VS Code, Cursor, Neovim, or open any repo on GitHub.
+- **Picks up existing clones**: recognizes repositories you already cloned locally so you won't end up with duplicates.
 - **Safe by default**: won't touch unrelated folders and never leaves your credentials lying around in git repos.
 - **Script-friendly**: output your star list cleanly for piping into other tools.
 
@@ -69,14 +70,15 @@ amulets --logout         # Remove stored Keychain token
 
 ### Keybindings
 
-| Key              | Action                                                                            |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `↑`/`↓`, `j`/`k` | Move selection                                                                    |
-| `↵` / `Space`    | Clone repo, or delete with confirmation if already cloned                         |
-| `e`              | Open cloned repo in primary editor (`$VISUAL`, `$EDITOR`, or detected IDE/editor) |
-| `/`              | Filter repositories                                                               |
-| `c`              | Configure clone directory                                                         |
-| `p`              | Toggle clone protocol (`https` / `ssh`)                                           |
-| `r`              | Refresh stars from GitHub                                                         |
-| `a`              | Authentication menu                                                               |
-| `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                        |
+| Key              | Action                                                                           |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `↑`/`↓`, `j`/`k` | Move selection                                                                   |
+| `↵` / `Space`    | Clone repo, or delete with confirmation if already cloned                        |
+| `e`              | Open local repo in primary editor (`$VISUAL`, `$EDITOR`, or detected IDE/editor) |
+| `o`              | Open repo on GitHub in primary browser                                           |
+| `/`              | Filter repositories                                                              |
+| `c`              | Configure clone directory                                                        |
+| `p`              | Toggle clone protocol (`https` / `ssh`)                                          |
+| `r`              | Refresh stars from GitHub                                                        |
+| `a`              | Authentication menu                                                              |
+| `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                       |

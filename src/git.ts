@@ -1,0 +1,487 @@
+import {
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmdirSync,
+} from "node:fs";
+import { rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { expandPath } from "./config.ts";
+import type { AppConfig, StarredRepo } from "./types.ts";
+
+const GITHUB_HTTPS_RE =
+    /^(?:https?|git):\/\/(?:[^/@\s]+@)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const GITHUB_SSH_SCP_RE =
+    /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const GITHUB_SSH_URL_RE =
+    /^ssh:\/\/(?:[^/@\s]+@)?github\.com(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const REMOTE_SECTION_RE = /^\[\s*remote\s+"([^"]+)"\s*\]$/i;
+const ANY_SECTION_RE = /^\[/;
+const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
+
+function hasControlOrWhitespace(str: string): boolean {
+    for (let i = 0; i < str.length; i++) {
+        const code = str.charCodeAt(i);
+        if (code <= 0x20 || code === 0x7f) return true;
+    }
+    return false;
+}
+
+export function isSafeGitUrl(url: string): boolean {
+    if (url.length === 0 || hasControlOrWhitespace(url)) return false;
+    if (url.startsWith("https://")) return url.length > "https://".length;
+    if (url.startsWith("git@")) {
+        return !url.startsWith("git@-") && url.includes(":");
+    }
+    if (url.startsWith("ssh://")) {
+        return !url.startsWith("ssh://-") && url.length > "ssh://".length;
+    }
+    return false;
+}
+
+export function assertContainedPath(baseDir: string, targetPath: string): void {
+    const base = expandPath(baseDir);
+    const target = resolve(targetPath);
+    const rel = relative(base, target);
+    if (
+        rel.length === 0 ||
+        isAbsolute(rel) ||
+        rel === ".." ||
+        rel.startsWith(`..${sep}`)
+    ) {
+        throw new Error(`Refusing path outside clone directory: ${target}`);
+    }
+}
+
+export function getRepoTargetPath(
+    cloneDir: string,
+    owner: string,
+    name: string,
+): string {
+    if (
+        !owner ||
+        !name ||
+        owner.includes("/") ||
+        owner.includes("\\") ||
+        name.includes("/") ||
+        name.includes("\\")
+    ) {
+        throw new Error(`Invalid repository path segment: ${owner}/${name}`);
+    }
+    if (owner === "." || owner === ".." || name === "." || name === "..") {
+        throw new Error(`Unsafe repository path segment: ${owner}/${name}`);
+    }
+    const base = expandPath(cloneDir);
+    const target = resolve(base, owner, name);
+    assertContainedPath(base, target);
+    return target;
+}
+
+export function safeRepoTargetPath(
+    cloneDir: string,
+    repo: Pick<StarredRepo, "owner" | "name">,
+): string | null {
+    try {
+        return getRepoTargetPath(cloneDir, repo.owner, repo.name);
+    } catch {
+        return null;
+    }
+}
+
+export function parseGitHubSlugFromRemoteUrl(rawUrl: string): string | null {
+    const url = rawUrl.trim();
+    const match =
+        GITHUB_HTTPS_RE.exec(url) ??
+        GITHUB_SSH_SCP_RE.exec(url) ??
+        GITHUB_SSH_URL_RE.exec(url);
+    if (!match) return null;
+    const owner = match[1];
+    const name = match[2];
+    if (!owner || !name) return null;
+    return `${owner}/${name}`.toLowerCase();
+}
+
+function resolveGitConfigPath(dirPath: string): string | null {
+    const dotGit = join(dirPath, ".git");
+    let stat;
+    try {
+        stat = lstatSync(dotGit);
+    } catch {
+        return null;
+    }
+    if (stat.isDirectory()) {
+        return join(dotGit, "config");
+    }
+    if (stat.isFile()) {
+        try {
+            const firstLine = readFileSync(dotGit, "utf8").split(/\r?\n/)[0];
+            const match = firstLine?.match(/^gitdir:\s*(.+)$/i);
+            if (!match?.[1]) return null;
+            const gitDir = resolve(dirPath, match[1].trim());
+            const commonDirFile = join(gitDir, "commondir");
+            if (existsSync(commonDirFile)) {
+                const rel = readFileSync(commonDirFile, "utf8").trim();
+                if (rel) return join(resolve(gitDir, rel), "config");
+            }
+            return join(gitDir, "config");
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+function isGitRepository(dirPath: string): boolean {
+    return resolveGitConfigPath(dirPath) !== null;
+}
+
+function readGitHubRemoteSlug(dirPath: string): string | null {
+    const configPath = resolveGitConfigPath(dirPath);
+    if (!configPath || !existsSync(configPath)) return null;
+
+    let content: string;
+    try {
+        content = readFileSync(configPath, "utf8");
+    } catch {
+        return null;
+    }
+
+    let currentRemote: string | null = null;
+    let originSlug: string | null = null;
+    let fallbackSlug: string | null = null;
+
+    for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) {
+            continue;
+        }
+        const section = REMOTE_SECTION_RE.exec(line);
+        if (section) {
+            currentRemote = section[1] ?? null;
+            continue;
+        }
+        if (ANY_SECTION_RE.test(line)) {
+            currentRemote = null;
+            continue;
+        }
+        if (!currentRemote) continue;
+
+        const urlMatch = URL_LINE_RE.exec(line);
+        if (!urlMatch?.[1]) continue;
+
+        const slug = parseGitHubSlugFromRemoteUrl(urlMatch[1]);
+        if (!slug) continue;
+
+        if (currentRemote === "origin") {
+            originSlug = slug;
+            break;
+        }
+        if (!fallbackSlug) {
+            fallbackSlug = slug;
+        }
+    }
+
+    return originSlug ?? fallbackSlug;
+}
+
+function isContainedRealDir(realBase: string, dirPath: string): string | null {
+    try {
+        const real = realpathSync(dirPath);
+        assertContainedPath(realBase, real);
+        return real;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Discovers Git repositories inside `cloneDir` (both flat `<cloneDir>/<repo>`
+ * and nested `<cloneDir>/<owner>/<repo>`) in a single fast directory pass.
+ *
+ * Returns a Map from normalized lowercase `owner/repo` slug -> absolute path.
+ * Canonical `<cloneDir>/<owner>/<repo>` clones take precedence over flat clones
+ * when both exist so users can clean up duplicates without losing their original.
+ */
+export function discoverLocalRepos(cloneDir: string): Map<string, string> {
+    const discovered = new Map<string, string>();
+    const canonicalSlugs = new Set<string>();
+
+    let base: string;
+    try {
+        base = expandPath(cloneDir);
+    } catch {
+        return discovered;
+    }
+    if (!existsSync(base)) return discovered;
+
+    let realBase: string;
+    try {
+        realBase = realpathSync(base);
+    } catch {
+        return discovered;
+    }
+
+    let topEntries;
+    try {
+        topEntries = readdirSync(realBase, { withFileTypes: true });
+    } catch {
+        return discovered;
+    }
+
+    for (const entry of topEntries) {
+        if (
+            (!entry.isDirectory() && !entry.isSymbolicLink()) ||
+            entry.name === ".git" ||
+            entry.name.endsWith(".app")
+        ) {
+            continue;
+        }
+        const entryPath = join(base, entry.name);
+        const realEntry = isContainedRealDir(realBase, entryPath);
+        if (!realEntry) continue;
+
+        // Depth 1: flat clone like `<cloneDir>/comp` or `<cloneDir>/skills-trailofbits`
+        if (isGitRepository(realEntry)) {
+            const slug = readGitHubRemoteSlug(realEntry);
+            if (slug && !canonicalSlugs.has(slug) && !discovered.has(slug)) {
+                discovered.set(slug, entryPath);
+            }
+            continue;
+        }
+
+        // Depth 2: owner-grouped clone like `<cloneDir>/<owner>/<repo>`
+        let childEntries;
+        try {
+            childEntries = readdirSync(realEntry, { withFileTypes: true });
+        } catch {
+            continue;
+        }
+
+        for (const child of childEntries) {
+            if (!child.isDirectory() && !child.isSymbolicLink()) continue;
+            const childPath = join(entryPath, child.name);
+            const realChild = isContainedRealDir(realBase, childPath);
+            if (!realChild || !isGitRepository(realChild)) continue;
+
+            const remoteSlug = readGitHubRemoteSlug(realChild);
+            const pathSlug = `${entry.name}/${child.name}`.toLowerCase();
+            const slug = remoteSlug ?? pathSlug;
+            const isCanonical = slug === pathSlug;
+
+            if (isCanonical) {
+                discovered.set(slug, childPath);
+                canonicalSlugs.add(slug);
+            } else if (!canonicalSlugs.has(slug) && !discovered.has(slug)) {
+                discovered.set(slug, childPath);
+            }
+        }
+    }
+
+    return discovered;
+}
+
+export function scanLocalRepos(
+    cloneDir: string,
+    repos: readonly StarredRepo[],
+): Map<string, string> {
+    const matched = new Map<string, string>();
+    if (repos.length === 0) return matched;
+    const discovered = discoverLocalRepos(cloneDir);
+    if (discovered.size === 0) return matched;
+
+    for (const repo of repos) {
+        const localPath = discovered.get(repo.fullName.toLowerCase());
+        if (localPath) {
+            matched.set(repo.fullName, localPath);
+        }
+    }
+    return matched;
+}
+
+export function findLocalRepoPath(
+    cloneDir: string,
+    repo: Pick<StarredRepo, "owner" | "name">,
+): string | null {
+    const target = safeRepoTargetPath(cloneDir, repo);
+    if (target) {
+        try {
+            const realBase = realpathSync(expandPath(cloneDir));
+            const realTarget = isContainedRealDir(realBase, target);
+            if (realTarget && isGitRepository(realTarget)) {
+                const remoteSlug = readGitHubRemoteSlug(realTarget);
+                const expectedSlug = `${repo.owner}/${repo.name}`.toLowerCase();
+                if (!remoteSlug || remoteSlug === expectedSlug) {
+                    return target;
+                }
+            }
+        } catch {
+            // Base directory may not exist yet.
+        }
+    }
+    const slug = `${repo.owner}/${repo.name}`.toLowerCase();
+    return discoverLocalRepos(cloneDir).get(slug) ?? null;
+}
+
+export async function cloneRepo(
+    repo: StarredRepo,
+    config: AppConfig,
+    onProgress?: (line: string) => void,
+    token?: string,
+    signal?: AbortSignal,
+): Promise<string> {
+    if (signal?.aborted) {
+        throw new Error("Clone cancelled");
+    }
+    const base = expandPath(config.cloneDir);
+    const target = getRepoTargetPath(base, repo.owner, repo.name);
+    if (existsSync(target)) {
+        throw new Error(`Directory already exists: ${target}`);
+    }
+
+    const url = config.protocol === "ssh" ? repo.sshUrl : repo.cloneUrl;
+    if (!isSafeGitUrl(url)) {
+        throw new Error(`Refusing unsafe git URL: ${url}`);
+    }
+
+    const ownerDir = dirname(target);
+    if (existsSync(base) && existsSync(ownerDir)) {
+        assertContainedPath(realpathSync(base), realpathSync(ownerDir));
+    }
+    mkdirSync(ownerDir, { recursive: true });
+    const realBase = realpathSync(base);
+    assertContainedPath(realBase, realpathSync(ownerDir));
+
+    const args = ["git", "clone", "--progress"];
+    if (config.shallow) args.push("--depth", "1");
+    args.push("--", url, target);
+
+    const env: Record<string, string | undefined> = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+    };
+    if (config.protocol === "https" && token?.trim()) {
+        const basic = Buffer.from(
+            `x-access-token:${token.trim()}`,
+            "utf8",
+        ).toString("base64");
+        env.GIT_CONFIG_COUNT = "1";
+        env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader";
+        env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
+    }
+
+    const proc = Bun.spawn(args, {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
+        env,
+    });
+    const onAbort = () => proc.kill();
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    let lastErrorLine = "";
+    try {
+        const reader = proc.stderr.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split(/[\r\n]+/);
+            buffer = parts.pop() ?? "";
+            for (const part of parts) {
+                const trimmed = part.trim();
+                if (trimmed.length > 0) {
+                    lastErrorLine = trimmed;
+                    onProgress?.(trimmed);
+                }
+            }
+        }
+        const trailing = (buffer + decoder.decode()).trim();
+        if (trailing.length > 0) {
+            lastErrorLine = trailing;
+            onProgress?.(trailing);
+        }
+
+        const exitCode = await proc.exited;
+        if (signal?.aborted) {
+            throw new Error("Clone cancelled");
+        }
+        if (exitCode !== 0) {
+            throw new Error(
+                lastErrorLine || `git clone failed with exit code ${exitCode}`,
+            );
+        }
+        return target;
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+    }
+}
+
+export async function deleteLocalRepo(
+    cloneDir: string,
+    targetPath: string,
+): Promise<string> {
+    const base = expandPath(cloneDir);
+    const resolvedTarget = resolve(targetPath);
+    let realBase: string;
+    try {
+        realBase = realpathSync(base);
+    } catch {
+        throw new Error(`Clone directory not found: ${base}`);
+    }
+
+    // Accept targets rooted under either the logical base path or its realpath
+    // (e.g. /tmp vs /private/tmp on macOS) while enforcing real containment below.
+    let lexicallyContained = false;
+    try {
+        assertContainedPath(base, resolvedTarget);
+        lexicallyContained = true;
+    } catch {
+        // Retry against realBase below.
+    }
+    if (!lexicallyContained) {
+        assertContainedPath(realBase, resolvedTarget);
+    }
+
+    // Use lstatSync so symlinks are detected without following them.
+    let stat;
+    try {
+        stat = lstatSync(resolvedTarget);
+    } catch {
+        throw new Error(`Directory not found: ${resolvedTarget}`);
+    }
+
+    const parentDir = dirname(resolvedTarget);
+    const realParent = realpathSync(parentDir);
+    if (realParent !== realBase) {
+        assertContainedPath(realBase, realParent);
+    }
+
+    if (stat.isSymbolicLink()) {
+        await rm(resolvedTarget, { force: false });
+    } else {
+        const realTarget = realpathSync(resolvedTarget);
+        assertContainedPath(realBase, realTarget);
+        if (!isGitRepository(realTarget)) {
+            throw new Error(
+                `Refusing to delete non-git directory: ${realTarget}`,
+            );
+        }
+        await rm(resolvedTarget, { recursive: true, force: false });
+    }
+
+    // Clean up an empty owner directory for nested clones, never cloneDir itself.
+    if (realParent !== realBase) {
+        try {
+            rmdirSync(parentDir);
+        } catch {
+            // Non-empty owner directory; keep it.
+        }
+    }
+    return resolvedTarget;
+}

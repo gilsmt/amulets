@@ -1,30 +1,62 @@
 import { describe, expect, test } from "bun:test";
 import {
-    mkdtempSync,
-    mkdirSync,
     existsSync,
+    mkdirSync,
+    mkdtempSync,
     rmSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { CACHE_TTL_MS, isCacheFresh, loadStarCache } from "../src/cache.ts";
 import {
-    assertContainedPath,
     expandPath,
     formatShortPath,
     getCacheDir,
     getCachePath,
-    getRepoTargetPath,
 } from "../src/config.ts";
 import {
-    CACHE_TTL_MS,
+    assertContainedPath,
     cloneRepo,
-    deleteClonedRepo,
-    isCacheFresh,
-    isRepoCloned,
-    loadStarCache,
-} from "../src/github.ts";
+    deleteLocalRepo,
+    discoverLocalRepos,
+    findLocalRepoPath,
+    getRepoTargetPath,
+    isSafeGitUrl,
+    parseGitHubSlugFromRemoteUrl,
+    scanLocalRepos,
+} from "../src/git.ts";
+import type { StarredRepo } from "../src/types.ts";
+
+function makeRepo(owner: string, name: string): StarredRepo {
+    return {
+        fullName: `${owner}/${name}`,
+        owner,
+        name,
+        description: "",
+        language: "TypeScript",
+        stars: 10,
+        isPrivate: false,
+        isFork: false,
+        isArchived: false,
+        pushedAt: "2026-01-01T00:00:00Z",
+        starredAt: "2026-01-01T00:00:00Z",
+        cloneUrl: `https://github.com/${owner}/${name}.git`,
+        sshUrl: `git@github.com:${owner}/${name}.git`,
+    };
+}
+
+function createFakeGitRepo(dir: string, originUrl?: string): void {
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    if (originUrl) {
+        writeFileSync(
+            join(dir, ".git", "config"),
+            `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = ${originUrl}\n`,
+            "utf8",
+        );
+    }
+}
 
 describe("config & path safety", () => {
     test("expands ~ paths and formats short display paths", () => {
@@ -57,17 +89,152 @@ describe("config & path safety", () => {
     test("expandPath rejects empty input instead of resolving to cwd", () => {
         expect(() => expandPath("   ")).toThrow();
     });
+});
 
-    test("deleteClonedRepo removes git repo and cleans empty owner dir", async () => {
+describe("local repo discovery & safe git operations", () => {
+    test("parses GitHub HTTPS, SSH, and git:// remote URLs", () => {
+        expect(
+            parseGitHubSlugFromRemoteUrl(
+                "https://github.com/trycompai/comp.git",
+            ),
+        ).toBe("trycompai/comp");
+        expect(
+            parseGitHubSlugFromRemoteUrl(
+                "https://user@github.com/TryCompAI/Comp/",
+            ),
+        ).toBe("trycompai/comp");
+        expect(
+            parseGitHubSlugFromRemoteUrl("git@github.com:trycompai/comp.git"),
+        ).toBe("trycompai/comp");
+        expect(
+            parseGitHubSlugFromRemoteUrl(
+                "ssh://git@github.com:22/trailofbits/skills.git",
+            ),
+        ).toBe("trailofbits/skills");
+        expect(
+            parseGitHubSlugFromRemoteUrl("https://gitlab.com/trycompai/comp"),
+        ).toBeNull();
+    });
+
+    test("auto-detects flat clones, renamed clones, and nested owner/repo clones", () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-discover-"));
+        try {
+            const flatComp = join(base, "comp");
+            const renamedSkills = join(base, "skills-trailofbits");
+            const nestedWidget = join(base, "acme", "widget");
+            createFakeGitRepo(
+                flatComp,
+                "https://github.com/trycompai/comp.git",
+            );
+            createFakeGitRepo(
+                renamedSkills,
+                "git@github.com:trailofbits/skills.git",
+            );
+            createFakeGitRepo(nestedWidget);
+
+            const repos = [
+                makeRepo("trycompai", "comp"),
+                makeRepo("trailofbits", "skills"),
+                makeRepo("acme", "widget"),
+                makeRepo("other", "missing"),
+            ];
+
+            const found = scanLocalRepos(base, repos);
+            expect(found.get("trycompai/comp")).toBe(
+                discoverLocalRepos(base).get("trycompai/comp"),
+            );
+            expect(found.get("trycompai/comp")?.endsWith("/comp")).toBe(true);
+            expect(
+                found
+                    .get("trailofbits/skills")
+                    ?.endsWith("/skills-trailofbits"),
+            ).toBe(true);
+            expect(found.get("acme/widget")?.endsWith("/acme/widget")).toBe(
+                true,
+            );
+            expect(found.has("other/missing")).toBe(false);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("prefers canonical owner/repo when both nested and flat clones exist", async () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-dup-"));
+        try {
+            const flatComp = join(base, "comp");
+            const nestedComp = join(base, "trycompai", "comp");
+            createFakeGitRepo(
+                flatComp,
+                "https://github.com/trycompai/comp.git",
+            );
+            createFakeGitRepo(
+                nestedComp,
+                "https://github.com/trycompai/comp.git",
+            );
+
+            const repo = makeRepo("trycompai", "comp");
+            const firstPath = findLocalRepoPath(base, repo);
+            expect(firstPath?.endsWith("/trycompai/comp")).toBe(true);
+
+            // Deleting the canonical duplicate leaves the original flat clone intact and discoverable.
+            await deleteLocalRepo(base, firstPath!);
+            expect(existsSync(nestedComp)).toBe(false);
+            expect(existsSync(flatComp)).toBe(true);
+            expect(findLocalRepoPath(base, repo)?.endsWith("/comp")).toBe(true);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("deleteLocalRepo removes flat git repo discovered via scanLocalRepos even through symlinked cloneDir", async () => {
+        const realParent = mkdtempSync(join(tmpdir(), "amulets-flat-del-"));
+        const linkBase = join(realParent, "link-dir");
+        const realBase = join(realParent, "real-dir");
+        try {
+            mkdirSync(realBase, { recursive: true });
+            symlinkSync(realBase, linkBase);
+            const flatRepo = join(realBase, "comp");
+            createFakeGitRepo(
+                flatRepo,
+                "https://github.com/trycompai/comp.git",
+            );
+
+            const discovered = scanLocalRepos(linkBase, [
+                makeRepo("trycompai", "comp"),
+            ]);
+            const target = discovered.get("trycompai/comp");
+            expect(target).toBeDefined();
+
+            await deleteLocalRepo(linkBase, target!);
+            expect(existsSync(flatRepo)).toBe(false);
+            expect(existsSync(realBase)).toBe(true);
+        } finally {
+            rmSync(realParent, { recursive: true, force: true });
+        }
+    });
+
+    test("isSafeGitUrl rejects whitespace, control chars, and leading-dash SSH hosts", () => {
+        expect(isSafeGitUrl("https://github.com/acme/repo.git")).toBe(true);
+        expect(isSafeGitUrl("git@github.com:acme/repo.git")).toBe(true);
+        expect(isSafeGitUrl("ssh://git@github.com/acme/repo.git")).toBe(true);
+        expect(isSafeGitUrl("git@-oProxyCommand=id:a/b")).toBe(false);
+        expect(isSafeGitUrl("ssh://-oProxyCommand=id/a/b")).toBe(false);
+        expect(
+            isSafeGitUrl("https://github.com/acme/repo.git --upload-pack=id"),
+        ).toBe(false);
+        expect(isSafeGitUrl("file:///etc/passwd")).toBe(false);
+    });
+
+    test("deleteLocalRepo removes nested git repo and cleans empty owner dir", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-del-"));
         try {
             const repoDir = join(base, "acme", "widget");
-            mkdirSync(join(repoDir, ".git"), { recursive: true });
-            expect(isRepoCloned(base, { owner: "acme", name: "widget" })).toBe(
-                true,
-            );
+            createFakeGitRepo(repoDir);
+            expect(
+                findLocalRepoPath(base, { owner: "acme", name: "widget" }),
+            ).not.toBeNull();
 
-            await deleteClonedRepo(base, { owner: "acme", name: "widget" });
+            await deleteLocalRepo(base, repoDir);
             expect(existsSync(repoDir)).toBe(false);
             expect(existsSync(join(base, "acme"))).toBe(false);
         } finally {
@@ -82,12 +249,12 @@ describe("config & path safety", () => {
             mkdirSync(docDir, { recursive: true });
             writeFileSync(join(docDir, "notes.txt"), "important", "utf8");
 
-            expect(isRepoCloned(base, { owner: "acme", name: "tool" })).toBe(
-                false,
+            expect(
+                findLocalRepoPath(base, { owner: "acme", name: "tool" }),
+            ).toBeNull();
+            await expect(deleteLocalRepo(base, docDir)).rejects.toThrow(
+                /non-git/,
             );
-            await expect(
-                deleteClonedRepo(base, { owner: "acme", name: "tool" }),
-            ).rejects.toThrow(/non-git/);
             expect(existsSync(join(docDir, "notes.txt"))).toBe(true);
         } finally {
             rmSync(base, { recursive: true, force: true });
@@ -100,24 +267,11 @@ describe("config & path safety", () => {
         try {
             symlinkSync(outside, join(base, "evil"));
             await expect(
-                cloneRepo(
-                    {
-                        fullName: "evil/repo",
-                        owner: "evil",
-                        name: "repo",
-                        description: "",
-                        language: "",
-                        stars: 0,
-                        isPrivate: false,
-                        isFork: false,
-                        isArchived: false,
-                        pushedAt: "",
-                        starredAt: "",
-                        cloneUrl: "https://github.com/evil/repo.git",
-                        sshUrl: "git@github.com:evil/repo.git",
-                    },
-                    { cloneDir: base, protocol: "https", shallow: false },
-                ),
+                cloneRepo(makeRepo("evil", "repo"), {
+                    cloneDir: base,
+                    protocol: "https",
+                    shallow: false,
+                }),
             ).rejects.toThrow(/outside clone directory/);
         } finally {
             rmSync(base, { recursive: true, force: true });
@@ -125,19 +279,18 @@ describe("config & path safety", () => {
         }
     });
 
-    test("deleteClonedRepo blocks symlink traversal outside cloneDir", async () => {
+    test("deleteLocalRepo blocks symlink traversal outside cloneDir", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-sym-base-"));
         const outside = mkdtempSync(join(tmpdir(), "amulets-sym-out-"));
         try {
             const victimDir = join(outside, "victim");
-            mkdirSync(join(victimDir, ".git"), { recursive: true });
+            createFakeGitRepo(victimDir);
             writeFileSync(join(victimDir, "keep.txt"), "safe", "utf8");
 
-            // Symlink <base>/evil -> <outside>
             symlinkSync(outside, join(base, "evil"));
 
             await expect(
-                deleteClonedRepo(base, { owner: "evil", name: "victim" }),
+                deleteLocalRepo(base, join(base, "evil", "victim")),
             ).rejects.toThrow();
             expect(existsSync(join(victimDir, "keep.txt"))).toBe(true);
         } finally {
@@ -145,7 +298,9 @@ describe("config & path safety", () => {
             rmSync(outside, { recursive: true, force: true });
         }
     });
+});
 
+describe("star cache", () => {
     test("isCacheFresh enforces 1-hour TTL", () => {
         const now = Date.parse("2026-12-19T18:00:00Z");
         expect(isCacheFresh(null, CACHE_TTL_MS, now)).toBe(false);
@@ -195,21 +350,7 @@ describe("config & path safety", () => {
         const cacheHome = mkdtempSync(join(tmpdir(), "amulets-cache-"));
         process.env.XDG_CACHE_HOME = cacheHome;
         try {
-            const valid = {
-                fullName: "acme/widget",
-                owner: "acme",
-                name: "widget",
-                description: "a widget",
-                language: "TypeScript",
-                stars: 10,
-                isPrivate: false,
-                isFork: false,
-                isArchived: false,
-                pushedAt: "2026-01-01T00:00:00Z",
-                starredAt: "2026-01-01T00:00:00Z",
-                cloneUrl: "https://github.com/acme/widget.git",
-                sshUrl: "git@github.com:acme/widget.git",
-            };
+            const valid = makeRepo("acme", "widget");
             mkdirSync(getCacheDir(), { recursive: true });
             writeFileSync(
                 getCachePath("octocat"),

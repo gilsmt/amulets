@@ -1,24 +1,21 @@
 #!/usr/bin/env bun
+import { parseArgs as parseCliArgs } from "node:util";
 import { createCliRenderer } from "@opentui/core";
 import {
+    authenticateAndSaveToken,
     deleteKeychainToken,
-    fetchViewerLogin,
     pollDeviceToken,
+    readSecretLine,
     requestDeviceCode,
     resolveAuthSession,
     resolveClientId,
-    saveKeychainToken,
 } from "./auth.ts";
+import { isCacheFresh, loadStarCache, saveStarCache } from "./cache.ts";
 import { expandPath, loadConfig, saveConfig } from "./config.ts";
-import {
-    fetchAllStarredRepos,
-    isCacheFresh,
-    loadStarCache,
-    saveStarCache,
-} from "./github.ts";
-import { mountAmuletsUI } from "./ui.ts";
+import { fetchAllStarredRepos } from "./github.ts";
+import { mountAmuletsUI } from "./ui/index.ts";
 
-const VERSION = "0.1.3";
+const VERSION = "0.2.0";
 
 const HELP = `amulets ${VERSION} — minimal TUI for GitHub starred repositories
 
@@ -36,10 +33,11 @@ Options:
   --help, -h      Show this help
 
 Keybindings:
-  ↑/↓, j/k        Move selection
-  ↵ / Space       Clone repo, or delete with confirmation if already cloned
+  ↑/↓, j/k        Move selection (g/G top/bottom, PgUp/PgDn page)
+  ↵ / Space       Clone repo, or delete with confirmation if already local
+  e               Open local repo in primary editor
+  o               Open repo on GitHub in primary browser
   /               Filter repositories
-  e               Open cloned repo in editor
   c               Configure clone directory
   p               Toggle clone protocol (https/ssh)
   r               Refresh stars from GitHub
@@ -48,125 +46,57 @@ Keybindings:
 `;
 
 function parseArgs(argv: string[]) {
-    const args = {
-        dir: undefined as string | undefined,
-        refresh: false,
-        print: false,
-        json: false,
-        login: false,
-        logout: false,
-        help: false,
-        version: false,
-    };
-
-    for (let i = 0; i < argv.length; i++) {
-        const arg = argv[i];
-        switch (arg) {
-            case "--dir": {
-                const next = argv[i + 1];
-                if (!next || next.startsWith("-")) {
-                    throw new Error("Missing value for --dir");
-                }
-                args.dir = expandPath(next);
-                i++;
-                break;
-            }
-            case "--refresh":
-                args.refresh = true;
-                break;
-            case "--print":
-                args.print = true;
-                break;
-            case "--json":
-                args.json = true;
-                break;
-            case "--login":
-                args.login = true;
-                break;
-            case "--logout":
-                args.logout = true;
-                break;
-            case "-h":
-            case "--help":
-                args.help = true;
-                break;
-            case "-v":
-            case "--version":
-                args.version = true;
-                break;
-            default:
-                throw new Error(`Unknown option: ${arg}`);
-        }
-    }
-    return args;
-}
-
-async function readSecretLine(promptLabel: string): Promise<string> {
-    if (!process.stdin.isTTY) {
-        return (prompt(promptLabel) ?? "").trim();
-    }
-    process.stdout.write(`${promptLabel} `);
-    return new Promise((resolve, reject) => {
-        const stdin = process.stdin;
-        const prevRaw = stdin.isRaw;
-        stdin.setRawMode(true);
-        stdin.resume();
-        let value = "";
-
-        const cleanup = () => {
-            stdin.off("data", onData);
-            stdin.setRawMode(Boolean(prevRaw));
-            stdin.pause();
-        };
-
-        const onData = (chunk: Buffer) => {
-            const str = chunk.toString("utf8");
-            for (const ch of str) {
-                if (ch === "\u0003") {
-                    cleanup();
-                    process.stdout.write("\n");
-                    reject(new Error("Cancelled."));
-                    return;
-                }
-                if (ch === "\r" || ch === "\n") {
-                    cleanup();
-                    process.stdout.write("\n");
-                    resolve(value.trim());
-                    return;
-                }
-                if (ch === "\u007f" || ch === "\b") {
-                    if (value.length > 0) value = value.slice(0, -1);
-                    continue;
-                }
-                value += ch;
-            }
-        };
-        stdin.on("data", onData);
+    const { values } = parseCliArgs({
+        args: argv,
+        strict: true,
+        allowPositionals: false,
+        options: {
+            dir: { type: "string" },
+            refresh: { type: "boolean", default: false },
+            print: { type: "boolean", default: false },
+            json: { type: "boolean", default: false },
+            login: { type: "boolean", default: false },
+            logout: { type: "boolean", default: false },
+            help: { type: "boolean", short: "h", default: false },
+            version: { type: "boolean", short: "v", default: false },
+        },
     });
+
+    if (values.dir !== undefined && values.dir.startsWith("-")) {
+        throw new Error("Missing value for --dir");
+    }
+
+    return {
+        dir: values.dir !== undefined ? expandPath(values.dir) : undefined,
+        refresh: values.refresh,
+        print: values.print,
+        json: values.json,
+        login: values.login,
+        logout: values.logout,
+        help: values.help,
+        version: values.version,
+    };
 }
 
 async function runCliLogin(): Promise<void> {
     const config = loadConfig();
     const clientId = resolveClientId(config.clientId);
 
+    let token: string;
     if (clientId) {
         const device = await requestDeviceCode(clientId);
-        console.log(`Open: ${device.verification_uri}`);
-        console.log(`Code: ${device.user_code}`);
-        const token = await pollDeviceToken(clientId, device);
-        const login = await fetchViewerLogin(token);
-        await saveKeychainToken(token);
-        console.log(`Signed in as @${login} (stored in OS Keychain).`);
-        return;
+        console.log(`Open: ${device.verificationUri}`);
+        console.log(`Code: ${device.userCode}`);
+        token = await pollDeviceToken(clientId, device);
+    } else {
+        token = await readSecretLine("Enter GitHub Personal Access Token:");
+        if (!token) {
+            throw new Error("No token provided.");
+        }
     }
 
-    const token = await readSecretLine("Enter GitHub Personal Access Token:");
-    if (!token) {
-        throw new Error("No token provided.");
-    }
-    const login = await fetchViewerLogin(token);
-    await saveKeychainToken(token);
-    console.log(`Signed in as @${login} (stored in OS Keychain).`);
+    const session = await authenticateAndSaveToken(token);
+    console.log(`Signed in as @${session.login} (stored in OS Keychain).`);
 }
 
 async function main(): Promise<void> {
@@ -202,7 +132,6 @@ async function main(): Promise<void> {
 
     const session = await resolveAuthSession();
 
-    // Non-interactive pipeable modes (--print / --json)
     if (args.print || args.json) {
         if (!session) {
             console.error(
@@ -211,27 +140,19 @@ async function main(): Promise<void> {
             process.exit(1);
         }
         const cached = args.refresh ? null : loadStarCache(session.login);
-        const repos =
-            cached && isCacheFresh(cached)
-                ? cached.repos
-                : await (async () => {
-                      const result = await fetchAllStarredRepos({
-                          token: session.token,
-                      });
-                      saveStarCache(
-                          session.login,
-                          result.repos,
-                          result.totalCount,
-                      );
-                      return result.repos;
-                  })();
+        let repos = cached && isCacheFresh(cached) ? cached.repos : null;
+        if (!repos) {
+            const result = await fetchAllStarredRepos({ token: session.token });
+            saveStarCache(session.login, result.repos, result.totalCount);
+            repos = result.repos;
+        }
 
         if (args.json) {
-            console.log(JSON.stringify(repos, null, 2));
-        } else {
-            for (const repo of repos) {
-                console.log(repo.fullName);
-            }
+            process.stdout.write(`${JSON.stringify(repos, null, 2)}\n`);
+        } else if (repos.length > 0) {
+            process.stdout.write(
+                `${repos.map((repo) => repo.fullName).join("\n")}\n`,
+            );
         }
         return;
     }
@@ -241,6 +162,7 @@ async function main(): Promise<void> {
     const renderer = await createCliRenderer({
         exitOnCtrlC: false,
         screenMode: "alternate-screen",
+        useMouse: true,
     });
 
     try {
