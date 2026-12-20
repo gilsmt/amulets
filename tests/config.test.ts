@@ -382,18 +382,34 @@ describe("star cache", () => {
         }
     });
 
-    test("discoverLocalRepos ignores in-flight clone staging directories", () => {
+    test("discoverLocalRepos ignores clone staging directories without hiding prefixed repos", () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-staging-"));
         try {
             createFakeGitRepo(
                 join(base, ".amulets-clone-123-deadbeef"),
-                "https://github.com/acme/flat.git",
+                "https://github.com/acme/flat-staging.git",
             );
             createFakeGitRepo(
                 join(base, "acme", ".amulets-clone-123-cafebabe"),
-                "https://github.com/acme/nested.git",
+                "https://github.com/acme/nested-staging.git",
             );
-            expect(discoverLocalRepos(base).size).toBe(0);
+            createFakeGitRepo(
+                join(base, ".amulets-clone-flat"),
+                "https://github.com/acme/.amulets-clone-flat.git",
+            );
+            createFakeGitRepo(
+                join(base, "acme", ".amulets-clone-notes"),
+                "https://github.com/acme/.amulets-clone-notes.git",
+            );
+
+            const found = discoverLocalRepos(base);
+            expect(found.size).toBe(2);
+            expect(found.get("acme/.amulets-clone-flat")).toBe(
+                join(base, ".amulets-clone-flat"),
+            );
+            expect(found.get("acme/.amulets-clone-notes")).toBe(
+                join(base, "acme", ".amulets-clone-notes"),
+            );
         } finally {
             rmSync(base, { recursive: true, force: true });
         }

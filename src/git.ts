@@ -25,6 +25,7 @@ const REMOTE_SECTION_RE = /^\[\s*remote\s+"([^"]+)"\s*\]$/i;
 const ANY_SECTION_RE = /^\[/;
 const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
 const CLONE_STAGING_PREFIX = ".amulets-clone-";
+const CLONE_STAGING_RE = /^\.amulets-clone-\d+-[0-9a-f]{8}$/;
 
 function hasControlOrWhitespace(str: string): boolean {
     for (let i = 0; i < str.length; i++) {
@@ -243,7 +244,7 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         if (
             (!entry.isDirectory() && !entry.isSymbolicLink()) ||
             entry.name === ".git" ||
-            entry.name.startsWith(CLONE_STAGING_PREFIX) ||
+            CLONE_STAGING_RE.test(entry.name) ||
             entry.name.endsWith(".app")
         ) {
             continue;
@@ -270,7 +271,7 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         for (const child of childEntries) {
             if (
                 (!child.isDirectory() && !child.isSymbolicLink()) ||
-                child.name.startsWith(CLONE_STAGING_PREFIX)
+                CLONE_STAGING_RE.test(child.name)
             ) {
                 continue;
             }

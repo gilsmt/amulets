@@ -27,7 +27,7 @@ import { fetchAllStarredRepos, getRepoWebUrl } from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.4.1";
 
 export const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
