@@ -1,0 +1,494 @@
+import {
+    assert,
+    choice,
+    expect,
+    host,
+    test,
+    type Choice,
+} from "@anomaly/tear/mbt";
+import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mountAmuletsUI } from "../src/ui.ts";
+import type { StarredRepo } from "../src/types.ts";
+
+interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+    reject: (err: Error) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (err: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function makeRepos(count: number, prefix = "repo"): StarredRepo[] {
+    return Array.from({ length: count }, (_, i) => ({
+        fullName: `org-0/${prefix}-${i}`,
+        owner: "org-0",
+        name: `${prefix}-${i}`,
+        description: i === 2 ? "special target" : `Item ${i}`,
+        language: i % 2 === 0 ? "TypeScript" : "Rust",
+        stars: 100 + i,
+        isPrivate: false,
+        isFork: false,
+        isArchived: false,
+        pushedAt: "2026-01-01T00:00:00Z",
+        starredAt: "2026-01-01T00:00:00Z",
+        cloneUrl: `https://github.com/org-0/${prefix}-${i}.git`,
+        sshUrl: `git@github.com:org-0/${prefix}-${i}.git`,
+    }));
+}
+
+interface PendingSync {
+    id: number;
+    onPage?: (repos: StarredRepo[], loaded: number, total: number) => void;
+    deferred: Deferred<{ repos: StarredRepo[]; totalCount: number }>;
+    aborted: boolean;
+}
+
+interface PendingClone {
+    repo: StarredRepo;
+    cloneDir: string;
+    deferred: Deferred<string>;
+}
+
+interface AppInstance {
+    setup: TestRendererSetup;
+    ui: ReturnType<typeof mountAmuletsUI>;
+    cacheDir: string;
+    prevCacheHome: string | undefined;
+    clonedByDir: Map<string, Set<string>>;
+    pendingSyncs: PendingSync[];
+    pendingClones: PendingClone[];
+    nextSyncId: number;
+    deletedCount: number;
+    openedCount: number;
+    exited: boolean;
+}
+
+type Act =
+    | { op: "moveDown" }
+    | { op: "moveUp" }
+    | { op: "jumpTop" }
+    | { op: "jumpBottom" }
+    | { op: "activate" }
+    | { op: "confirmYes" }
+    | { op: "confirmNo" }
+    | { op: "escape" }
+    | { op: "ctrlC" }
+    | { op: "openFilter" }
+    | { op: "typeFilter"; text: string }
+    | { op: "submitFilter" }
+    | { op: "openConfigDir" }
+    | { op: "submitConfigDir"; dir: string }
+    | { op: "toggleProtocol" }
+    | { op: "openEditor" }
+    | { op: "startSync" }
+    | { op: "deliverSyncPage" }
+    | { op: "finishSync" }
+    | { op: "failSync" }
+    | { op: "finishClone" }
+    | { op: "failClone" }
+    | { op: "openAuth" }
+    | { op: "openPat" }
+    | { op: "typePat"; text: string };
+
+interface Snap {
+    mode: string;
+    query: string;
+    selectedIdx: number;
+    totalRepos: number;
+    filteredCount: number;
+    clonedCount: number;
+    cloneDir: string;
+    actualClonedInDir: number;
+    pendingSyncs: number;
+    pendingClones: number;
+    deletedCount: number;
+    openedCount: number;
+    frameHasSecret: boolean;
+    exited: boolean;
+}
+
+interface State {
+    exited: boolean;
+}
+
+const DIR_A = "/tmp/amulets-tear-a";
+const DIR_B = "/tmp/amulets-tear-b";
+const SECRET_PAT = "ghp_tear_secret_123";
+
+function getDirSet(app: AppInstance, dir: string): Set<string> {
+    let set = app.clonedByDir.get(dir);
+    if (!set) {
+        set = new Set<string>();
+        app.clonedByDir.set(dir, set);
+    }
+    return set;
+}
+
+const flushMicrotasks = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+const appHost = host<AppInstance, Act, null, Snap>({
+    async open() {
+        const cacheDir = mkdtempSync(join(tmpdir(), "amulets-tear-cache-"));
+        const prevCacheHome = process.env.XDG_CACHE_HOME;
+        process.env.XDG_CACHE_HOME = cacheDir;
+
+        const setup = await createTestRenderer({
+            width: 80,
+            height: 14,
+            exitOnCtrlC: false,
+        });
+        const clonedByDir = new Map<string, Set<string>>([
+            [DIR_A, new Set(["org-0/repo-0"])],
+            [DIR_B, new Set(["org-0/repo-1"])],
+        ]);
+        const pendingSyncs: PendingSync[] = [];
+        const pendingClones: PendingClone[] = [];
+
+        const instance: AppInstance = {
+            setup,
+            ui: undefined as unknown as ReturnType<typeof mountAmuletsUI>,
+            cacheDir,
+            prevCacheHome,
+            clonedByDir,
+            pendingSyncs,
+            pendingClones,
+            nextSyncId: 1,
+            deletedCount: 0,
+            openedCount: 0,
+            exited: false,
+        };
+
+        instance.ui = mountAmuletsUI(setup.renderer, {
+            config: {
+                cloneDir: DIR_A,
+                protocol: "https",
+                shallow: false,
+            },
+            initialSession: {
+                token: "test-token",
+                login: "octocat",
+                source: "env",
+            },
+            initialRepos: makeRepos(4),
+            refreshOnStart: false,
+            onExit: () => {
+                instance.exited = true;
+            },
+            deps: {
+                fetchStars: ({ signal, onPage }) => {
+                    const d = deferred<{
+                        repos: StarredRepo[];
+                        totalCount: number;
+                    }>();
+                    const entry: PendingSync = {
+                        id: instance.nextSyncId++,
+                        onPage,
+                        deferred: d,
+                        aborted: false,
+                    };
+                    signal?.addEventListener("abort", () => {
+                        entry.aborted = true;
+                        d.reject(new Error("Fetch aborted"));
+                    });
+                    pendingSyncs.push(entry);
+                    return d.promise;
+                },
+                scanClonedRepos: (cloneDir, repos) => {
+                    const set = getDirSet(instance, cloneDir);
+                    const result = new Set<string>();
+                    for (const r of repos) {
+                        if (set.has(r.fullName)) result.add(r.fullName);
+                    }
+                    return result;
+                },
+                isRepoCloned: (cloneDir, repo) =>
+                    getDirSet(instance, cloneDir).has(
+                        `${repo.owner}/${repo.name}`,
+                    ),
+                cloneRepo: (repo, cfg) => {
+                    const d = deferred<string>();
+                    pendingClones.push({
+                        repo,
+                        cloneDir: cfg.cloneDir,
+                        deferred: d,
+                    });
+                    return d.promise;
+                },
+                deleteClonedRepo: (cloneDir, repo) => {
+                    const key = `${repo.owner}/${repo.name}`;
+                    getDirSet(instance, cloneDir).delete(key);
+                    instance.deletedCount++;
+                    return `${cloneDir}/${key}`;
+                },
+                saveConfig: () => {},
+                isGhAvailable: async () => false,
+                detectEditor: () => ({
+                    cmd: "zed",
+                    args: [],
+                    label: "zed",
+                    isTerminal: false,
+                }),
+                openInEditor: async () => {
+                    instance.openedCount++;
+                },
+            },
+        });
+
+        await setup.renderOnce();
+        return instance;
+    },
+    async act(app, a) {
+        switch (a.op) {
+            case "moveDown":
+                app.setup.mockInput.pressKey("j");
+                break;
+            case "moveUp":
+                app.setup.mockInput.pressKey("k");
+                break;
+            case "jumpTop":
+                app.setup.mockInput.pressKey("g");
+                break;
+            case "jumpBottom":
+                app.setup.mockInput.pressKey("G");
+                break;
+            case "activate":
+                app.setup.mockInput.pressEnter();
+                break;
+            case "confirmYes":
+                app.setup.mockInput.pressKey("y");
+                break;
+            case "confirmNo":
+                app.setup.mockInput.pressKey("n");
+                break;
+            case "escape":
+                app.setup.mockInput.pressEscape();
+                break;
+            case "ctrlC":
+                app.setup.mockInput.pressCtrlC();
+                break;
+            case "openFilter":
+                app.setup.mockInput.pressKey("/");
+                break;
+            case "typeFilter":
+                await app.setup.mockInput.typeText(a.text);
+                break;
+            case "submitFilter":
+                app.setup.mockInput.pressEnter();
+                break;
+            case "openConfigDir":
+                app.setup.mockInput.pressKey("c");
+                break;
+            case "submitConfigDir":
+                for (let i = 0; i < 40; i++) {
+                    app.setup.mockInput.pressBackspace();
+                }
+                await app.setup.mockInput.typeText(a.dir);
+                app.setup.mockInput.pressEnter();
+                break;
+            case "toggleProtocol":
+                app.setup.mockInput.pressKey("p");
+                break;
+            case "openEditor":
+                app.setup.mockInput.pressKey("e");
+                break;
+            case "startSync":
+                app.setup.mockInput.pressKey("r");
+                break;
+            case "deliverSyncPage": {
+                const sync = app.pendingSyncs[0];
+                if (sync && !sync.aborted) {
+                    const page = makeRepos(2, "repo");
+                    sync.onPage?.(page, page.length, 4);
+                }
+                break;
+            }
+            case "finishSync": {
+                const sync = app.pendingSyncs.shift();
+                if (sync && !sync.aborted) {
+                    const list = makeRepos(4, "repo");
+                    sync.onPage?.(list, list.length, list.length);
+                    sync.deferred.resolve({ repos: list, totalCount: list.length });
+                }
+                break;
+            }
+            case "failSync": {
+                const sync = app.pendingSyncs.shift();
+                if (sync && !sync.aborted) {
+                    sync.deferred.reject(new Error("network down"));
+                }
+                break;
+            }
+            case "finishClone": {
+                const clone = app.pendingClones.shift();
+                if (clone) {
+                    getDirSet(app, clone.cloneDir).add(clone.repo.fullName);
+                    clone.deferred.resolve(
+                        `${clone.cloneDir}/${clone.repo.fullName}`,
+                    );
+                }
+                break;
+            }
+            case "failClone": {
+                const clone = app.pendingClones.shift();
+                if (clone) {
+                    clone.deferred.reject(new Error("git failed"));
+                }
+                break;
+            }
+            case "openAuth":
+                app.setup.mockInput.pressKey("a");
+                break;
+            case "openPat":
+                app.setup.mockInput.pressKey("t");
+                break;
+            case "typePat":
+                await app.setup.mockInput.typeText(a.text);
+                break;
+        }
+        await flushMicrotasks();
+        await app.setup.renderOnce();
+        return null;
+    },
+    async observe(app): Promise<Snap> {
+        await flushMicrotasks();
+        await app.setup.renderOnce();
+        const st = app.ui.getState();
+        const frame = app.setup.captureCharFrame();
+        return {
+            ...st,
+            actualClonedInDir: getDirSet(app, st.cloneDir).size,
+            pendingSyncs: app.pendingSyncs.length,
+            pendingClones: app.pendingClones.length,
+            deletedCount: app.deletedCount,
+            openedCount: app.openedCount,
+            frameHasSecret: frame.includes(SECRET_PAT),
+            exited: app.exited,
+        };
+    },
+    async close(app) {
+        await app.setup.dispose();
+        if (app.prevCacheHome === undefined) {
+            delete process.env.XDG_CACHE_HOME;
+        } else {
+            process.env.XDG_CACHE_HOME = app.prevCacheHome;
+        }
+        rmSync(app.cacheDir, { recursive: true, force: true });
+    },
+});
+
+export default test<Act, State, { app: typeof appHost }>({
+    id: "amulets-ui-model",
+    maxSteps: 18,
+    hosts: { app: appHost },
+    state: () => ({ exited: false }),
+    choices(w): Choice<Act>[] {
+        const s = w.snapshots.app;
+        if (s.exited) return [];
+
+        const list: Choice<Act>[] = [];
+        if (s.mode === "browse") {
+            list.push(
+                choice({ op: "moveDown" }, 3),
+                choice({ op: "moveUp" }, 2),
+                choice({ op: "jumpTop" }),
+                choice({ op: "jumpBottom" }),
+                choice({ op: "activate" }, 3),
+                choice({ op: "openFilter" }, 2),
+                choice({ op: "openConfigDir" }, 2),
+                choice({ op: "toggleProtocol" }),
+                choice({ op: "openEditor" }),
+                choice({ op: "startSync" }, 2),
+                choice({ op: "openAuth" }),
+            );
+        } else if (s.mode === "confirm-delete") {
+            list.push(
+                choice({ op: "confirmYes" }),
+                choice({ op: "confirmNo" }),
+                choice({ op: "escape" }),
+                choice({ op: "ctrlC" }),
+            );
+        } else if (s.mode === "filter") {
+            list.push(
+                choice({ op: "typeFilter", text: "special" }, 2),
+                choice({ op: "moveDown" }),
+                choice({ op: "submitFilter" }, 2),
+                choice({ op: "escape" }),
+                choice({ op: "ctrlC" }),
+            );
+        } else if (s.mode === "config-dir") {
+            list.push(
+                choice({ op: "submitConfigDir", dir: DIR_B }, 2),
+                choice({ op: "submitConfigDir", dir: DIR_A }, 2),
+                choice({ op: "escape" }),
+                choice({ op: "ctrlC" }),
+            );
+        } else if (s.mode === "auth") {
+            list.push(
+                choice({ op: "openPat" }, 2),
+                choice({ op: "escape" }),
+                choice({ op: "ctrlC" }),
+            );
+        } else if (s.mode === "auth-pat") {
+            list.push(
+                choice({ op: "typePat", text: SECRET_PAT }, 2),
+                choice({ op: "escape" }),
+                choice({ op: "ctrlC" }),
+            );
+        }
+
+        if (s.pendingSyncs > 0) {
+            list.push(
+                choice({ op: "deliverSyncPage" }, 2),
+                choice({ op: "finishSync" }, 2),
+                choice({ op: "failSync" }),
+            );
+        }
+        if (s.pendingClones > 0) {
+            list.push(
+                choice({ op: "finishClone" }, 2),
+                choice({ op: "failClone" }),
+            );
+        }
+
+        return list;
+    },
+    act(w, a) {
+        w.hosts.app.send(a);
+    },
+    check(w) {
+        const s = w.snapshots.app;
+        assert(!s.frameHasSecret, "pat-never-rendered", "raw PAT appeared on screen");
+        expect(s.filteredCount <= s.totalRepos, "filtered-lte-total").toEqual(
+            true,
+        );
+        expect(s.clonedCount <= s.totalRepos, "cloned-lte-total").toEqual(true);
+        if (s.filteredCount === 0) {
+            expect(s.selectedIdx, "selected-zero-when-empty").toEqual(0);
+        } else {
+            assert(
+                s.selectedIdx >= 0 && s.selectedIdx < s.filteredCount,
+                "selected-in-bounds",
+                `selectedIdx=${s.selectedIdx} out of [0, ${s.filteredCount})`,
+            );
+        }
+        // When no sync or clone is pending, UI clone count must match disk state
+        if (s.pendingSyncs === 0 && s.pendingClones === 0 && s.totalRepos === 4) {
+            expect(s.clonedCount, "cloned-count-matches-disk").toEqual(
+                s.actualClonedInDir,
+            );
+        }
+    },
+});

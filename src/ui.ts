@@ -702,12 +702,11 @@ export function mountAmuletsUI(
                         repos.length < 100
                     ) {
                         repos = [...streamed];
-                        if (
+                        clonedSet =
                             config.cloneDir === scanDirSnapshot &&
                             cloneStateVersion === versionAtStart
-                        ) {
-                            clonedSet = new Set(streamedCloned);
-                        }
+                                ? new Set(streamedCloned)
+                                : deps.scanClonedRepos(config.cloneDir, repos);
                         filteredIndices = filterRepos(repos, query);
                         clampSelection();
                     }
@@ -723,7 +722,8 @@ export function mountAmuletsUI(
             repos = result.repos;
             clonedSet =
                 config.cloneDir === scanDirSnapshot &&
-                cloneStateVersion === versionAtStart
+                cloneStateVersion === versionAtStart &&
+                streamed.length === result.repos.length
                     ? streamedCloned
                     : deps.scanClonedRepos(config.cloneDir, repos);
             filteredIndices = filterRepos(repos, query);
@@ -788,8 +788,10 @@ export function mountAmuletsUI(
             );
             if (destroyed) return;
             if (config.cloneDir === cloneDirSnapshot) {
-                clonedSet.add(repo.fullName);
                 cloneStateVersion++;
+                if (repos.some((r) => r.fullName === repo.fullName)) {
+                    clonedSet.add(repo.fullName);
+                }
             }
             setStatus(
                 `Cloned ${repo.fullName} → ${formatShortPath(targetPath)}`,
