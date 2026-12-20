@@ -205,12 +205,10 @@ function isContainedRealDir(realBase: string, dirPath: string): string | null {
 }
 
 /**
- * Discovers Git repositories inside `cloneDir` (both flat `<cloneDir>/<repo>`
- * and nested `<cloneDir>/<owner>/<repo>`) in a single fast directory pass.
- *
- * Returns a Map from normalized lowercase `owner/repo` slug -> absolute path.
- * Canonical `<cloneDir>/<owner>/<repo>` clones take precedence over flat clones
- * when both exist so users can clean up duplicates without losing their original.
+ * Finds flat `<cloneDir>/<repo>` and nested `<cloneDir>/<owner>/<repo>` clones
+ * in one pass, mapped from lowercase `owner/repo` slug to absolute path.
+ * Prefers nested canonical paths over flat clones so deleting a duplicate
+ * leaves the original intact.
  */
 export function discoverLocalRepos(cloneDir: string): Map<string, string> {
     const discovered = new Map<string, string>();
@@ -250,7 +248,6 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         const realEntry = isContainedRealDir(realBase, entryPath);
         if (!realEntry) continue;
 
-        // Depth 1: flat clone like `<cloneDir>/comp` or `<cloneDir>/skills-trailofbits`
         if (isGitRepository(realEntry)) {
             const slug = readGitHubRemoteSlug(realEntry);
             if (slug && !canonicalSlugs.has(slug) && !discovered.has(slug)) {
@@ -259,7 +256,6 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
             continue;
         }
 
-        // Depth 2: owner-grouped clone like `<cloneDir>/<owner>/<repo>`
         let childEntries;
         try {
             childEntries = readdirSync(realEntry, { withFileTypes: true });
@@ -442,8 +438,8 @@ export async function deleteLocalRepo(
         throw new Error(`Clone directory not found: ${base}`);
     }
 
-    // Accept targets rooted under either the logical base path or its realpath
-    // (e.g. /tmp vs /private/tmp on macOS) while enforcing real containment below.
+    // Accept targets under either the logical or real base path, such as
+    // /tmp and /private/tmp on macOS. Real containment is enforced below.
     let lexicallyContained = false;
     try {
         assertContainedPath(base, resolvedTarget);

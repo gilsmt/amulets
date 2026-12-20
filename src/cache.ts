@@ -36,7 +36,7 @@ export function isCacheFresh(
     if (!cache || !cache.fetchedAt) return false;
     const fetchedMs = Date.parse(cache.fetchedAt);
     if (!Number.isFinite(fetchedMs)) return false;
-    // Reject future timestamps (clock skew or tampering).
+    // Reject future timestamps to handle clock skew or tampering.
     return fetchedMs <= now && now - fetchedMs < ttlMs;
 }
 

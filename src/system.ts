@@ -230,6 +230,7 @@ export function buildBrowserCommand(
         return ["open", url];
     }
     if (platform === "win32") {
+        // Use rundll32 instead of cmd /c start to avoid shell metacharacter parsing.
         return ["rundll32.exe", "url.dll,FileProtocolHandler", url];
     }
     return ["xdg-open", url];

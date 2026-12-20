@@ -111,7 +111,7 @@ export async function resolveAuthSession(): Promise<AuthSession | null> {
             const login = await fetchViewerLogin(token);
             return { token, login, source: candidate.source };
         } catch {
-            // Expired, revoked, or offline token — try next credential source.
+            // Try the next credential source when a token is expired, revoked, or offline.
         }
     }
     return null;

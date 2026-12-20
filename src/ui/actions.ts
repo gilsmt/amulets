@@ -208,6 +208,7 @@ export function createUIActions(ctx: ActionsContext) {
             controller.signal.aborted ||
             state.session?.login !== activeSession.login;
 
+        // Keep cached rows visible during warm sync so partial pages do not shrink the list.
         const hadReposAtStart = state.repos.length > 0;
         const streamed: StarredRepo[] = [];
         try {

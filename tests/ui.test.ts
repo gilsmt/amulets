@@ -95,31 +95,26 @@ describe("amulets TUI", () => {
             expect(frame).toContain("[e] code");
             expect(frame).toContain("[o] github");
 
-            // Pressing 'e' opens the actual detected flat path in primary editor
             setup.mockInput.pressKey("e");
             await Bun.sleep(10);
             await setup.renderOnce();
             expect(editorCalls).toEqual(["code:/tmp/amulets-ui-test/repo-0"]);
 
-            // Pressing 'o' opens the repo on GitHub in primary browser
             setup.mockInput.pressKey("o");
             await Bun.sleep(10);
             await setup.renderOnce();
             expect(browserCalls).toEqual(["https://github.com/org-0/repo-0"]);
 
-            // Pressing Enter on already-local repo opens delete confirmation for its exact path
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
             expect(setup.captureCharFrame()).toContain("delete");
 
-            // Cancel with 'n'
             setup.mockInput.pressKey("n");
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
             expect(deletedCalls).toEqual([]);
 
-            // Move down to uncloned repo-1: 'o' works before cloning too
             setup.mockInput.pressKey("j");
             await setup.renderOnce();
             expect(ui.getState().selectedIdx).toBe(1);
@@ -130,14 +125,12 @@ describe("amulets TUI", () => {
                 "https://github.com/org-1/repo-1",
             ]);
 
-            // Clone repo-1 with Space
             setup.mockInput.pressKey(" ");
             await Bun.sleep(20);
             await setup.renderOnce();
             expect(clonedCalls).toEqual(["org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(2);
 
-            // Confirm deletion on repo-1
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
@@ -154,7 +147,6 @@ describe("amulets TUI", () => {
                 "deleted:org-1/repo-1",
             ]);
 
-            // Filter with '/'
             setup.mockInput.pressKey("/");
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("filter");
@@ -163,13 +155,11 @@ describe("amulets TUI", () => {
             expect(ui.getState().filteredCount).toBe(1);
             expect(setup.captureCharFrame()).toContain("org-2/repo-2");
 
-            // Keep filter with Enter
             setup.mockInput.pressEnter();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
             expect(ui.getState().filteredCount).toBe(1);
 
-            // Ctrl+C exits filter mode cleanly
             setup.mockInput.pressKey("/");
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("filter");
@@ -342,7 +332,6 @@ describe("amulets TUI", () => {
             expect(cloneCount).toBe(0);
             expect(setup.captureCharFrame()).toContain("already busy");
 
-            // Complete deletion
             resolveDelete("/tmp/amulets-ui-test/org-0/repo-0");
             await Bun.sleep(20);
             await setup.renderOnce();
@@ -382,25 +371,21 @@ describe("amulets TUI", () => {
             expect(ui.getState().scrollOffset).toBe(0);
             expect(ui.getState().selectedIdx).toBe(0);
 
-            // Scroll down moves viewport and selection immediately
             await setup.mockMouse.scroll(10, 3, "down");
             await setup.renderOnce();
             expect(ui.getState().scrollOffset).toBeGreaterThan(0);
             expect(ui.getState().selectedIdx).toBe(ui.getState().scrollOffset);
 
-            // Subsequent scroll down advances further
             const afterFirst = ui.getState().scrollOffset;
             await setup.mockMouse.scroll(10, 3, "down");
             await setup.renderOnce();
             expect(ui.getState().scrollOffset).toBeGreaterThan(afterFirst);
 
-            // Scroll up reverses cleanly
             const beforeUp = ui.getState().scrollOffset;
             await setup.mockMouse.scroll(10, 3, "up");
             await setup.renderOnce();
             expect(ui.getState().scrollOffset).toBeLessThan(beforeUp);
 
-            // Clicking a visible row selects that exact repo
             const baseOffset = ui.getState().scrollOffset;
             // Header is row y=0, listBox starts at y=1, so y=4 is visible row index 3
             await setup.mockMouse.click(10, 4);

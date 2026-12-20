@@ -24,9 +24,8 @@ function getSearchIndex(repos: readonly StarredRepo[]): IndexedRepo[] {
 }
 
 /**
- * Multi-token relevance scorer over thousands of starred repos.
- * Space-separated terms must all match name, language, or description.
- * Returns matched indices sorted by relevance (stable by starred order).
+ * Every space-separated term must match name, language, or description.
+ * Returns indices into `repos` sorted by score, with ties kept in starred order.
  */
 export function filterRepos(
     repos: readonly StarredRepo[],

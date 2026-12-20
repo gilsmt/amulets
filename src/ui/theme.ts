@@ -73,12 +73,10 @@ function pickSelectedBg(
 }
 
 /**
- * Builds a palette that inherits the user's native terminal colors.
- *
- * Uses ANSI indexed slots (SGR 38;5;n) and terminal default foreground (SGR 39)
- * so colors match any light or dark terminal theme immediately on frame 0.
- * When OSC 4/10/11/17 terminal colors are reported, subtle chrome and selection
- * surface tints are derived directly from the terminal's own fg/bg.
+ * Uses ANSI indexed slots (SGR 38;5;n) and the terminal default foreground
+ * (SGR 39) so colors match light and dark themes on the first frame.
+ * When the terminal reports OSC 4/10/11/17 colors, derives chrome and
+ * selection tints from its foreground and background.
  */
 export function buildThemePalette(
     colors?: Partial<TerminalColors> | null,

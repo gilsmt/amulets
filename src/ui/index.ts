@@ -179,7 +179,7 @@ export function mountAmuletsUI(
     root.add(footer);
     renderer.root.add(root);
 
-    // Manual viewport windowing pool: only allocate rows that fit terminal height.
+    // Allocate only enough row renderables to fill the terminal height.
     const rowPool: TextRenderable[] = [];
     const rowCache: RowCache[] = [];
 
@@ -744,8 +744,7 @@ export function mountAmuletsUI(
     };
     renderer.once("destroy", cleanup);
 
-    // Instant initial render using native ANSI/default colors, then enrich
-    // surfaces if the terminal responds to OSC 4/10/11 palette queries.
+    // Render immediately with ANSI defaults, then apply surface tints if OSC palette queries respond.
     render();
     void renderer
         .getPalette({ size: 16, timeout: 400 })
