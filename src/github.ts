@@ -22,24 +22,24 @@ const SAFE_GIT_URL_RE = /^(https:\/\/|git@|ssh:\/\/)/;
 
 function isValidStarredRepo(item: unknown): item is StarredRepo {
     if (typeof item !== "object" || item === null) return false;
-    const r = item as Record<string, unknown>;
+    const record = item as Record<string, unknown>;
     return (
-        typeof r.fullName === "string" &&
-        typeof r.owner === "string" &&
-        typeof r.name === "string" &&
-        typeof r.description === "string" &&
-        typeof r.language === "string" &&
-        typeof r.stars === "number" &&
-        Number.isFinite(r.stars) &&
-        typeof r.isPrivate === "boolean" &&
-        typeof r.isFork === "boolean" &&
-        typeof r.isArchived === "boolean" &&
-        typeof r.pushedAt === "string" &&
-        typeof r.starredAt === "string" &&
-        typeof r.cloneUrl === "string" &&
-        SAFE_GIT_URL_RE.test(r.cloneUrl) &&
-        typeof r.sshUrl === "string" &&
-        SAFE_GIT_URL_RE.test(r.sshUrl)
+        typeof record.fullName === "string" &&
+        typeof record.owner === "string" &&
+        typeof record.name === "string" &&
+        typeof record.description === "string" &&
+        typeof record.language === "string" &&
+        typeof record.stars === "number" &&
+        Number.isFinite(record.stars) &&
+        typeof record.isPrivate === "boolean" &&
+        typeof record.isFork === "boolean" &&
+        typeof record.isArchived === "boolean" &&
+        typeof record.pushedAt === "string" &&
+        typeof record.starredAt === "string" &&
+        typeof record.cloneUrl === "string" &&
+        SAFE_GIT_URL_RE.test(record.cloneUrl) &&
+        typeof record.sshUrl === "string" &&
+        SAFE_GIT_URL_RE.test(record.sshUrl)
     );
 }
 
@@ -223,14 +223,14 @@ export async function fetchAllStarredRepos(
             throw new Error(json.errors.map((e) => e.message).join("; "));
         }
 
-        const starred = json.data?.viewer?.starredRepositories;
-        if (!starred) {
+        const starredRepositories = json.data?.viewer?.starredRepositories;
+        if (!starredRepositories) {
             throw new Error("Unexpected GitHub GraphQL response");
         }
 
-        totalCount = starred.totalCount;
+        totalCount = starredRepositories.totalCount;
         const pageRepos: StarredRepo[] = [];
-        for (const edge of starred.edges) {
+        for (const edge of starredRepositories.edges) {
             if (!edge?.node) continue;
             const { starredAt, node } = edge;
             pageRepos.push({
@@ -253,10 +253,13 @@ export async function fetchAllStarredRepos(
         repos.push(...pageRepos);
         options.onPage?.(pageRepos, repos.length, totalCount);
 
-        if (!starred.pageInfo.hasNextPage || !starred.pageInfo.endCursor) {
+        if (
+            !starredRepositories.pageInfo.hasNextPage ||
+            !starredRepositories.pageInfo.endCursor
+        ) {
             break;
         }
-        cursor = starred.pageInfo.endCursor;
+        cursor = starredRepositories.pageInfo.endCursor;
     }
 
     return { repos, totalCount };

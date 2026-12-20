@@ -112,18 +112,18 @@ function truncate(str: string, maxWidth: number): string {
 
 function padEnd(str: string, targetWidth: number): string {
     const truncated = truncate(str, targetWidth);
-    const w = Bun.stringWidth(truncated);
-    return w >= targetWidth
+    const width = Bun.stringWidth(truncated);
+    return width >= targetWidth
         ? truncated
-        : truncated + " ".repeat(targetWidth - w);
+        : truncated + " ".repeat(targetWidth - width);
 }
 
 function padStart(str: string, targetWidth: number): string {
     const truncated = truncate(str, targetWidth);
-    const w = Bun.stringWidth(truncated);
-    return w >= targetWidth
+    const width = Bun.stringWidth(truncated);
+    return width >= targetWidth
         ? truncated
-        : " ".repeat(targetWidth - w) + truncated;
+        : " ".repeat(targetWidth - width) + truncated;
 }
 
 function safeTargetPath(
@@ -317,13 +317,13 @@ export function mountAmuletsUI(
     }
 
     function clampSelection(): void {
-        const len = filteredIndices.length;
-        if (len === 0) {
+        const filteredCount = filteredIndices.length;
+        if (filteredCount === 0) {
             selectedIdx = 0;
             scrollOffset = 0;
             return;
         }
-        if (selectedIdx >= len) selectedIdx = len - 1;
+        if (selectedIdx >= filteredCount) selectedIdx = filteredCount - 1;
         if (selectedIdx < 0) selectedIdx = 0;
 
         const listHeight = getListHeight();
@@ -332,15 +332,15 @@ export function mountAmuletsUI(
         } else if (selectedIdx >= scrollOffset + listHeight) {
             scrollOffset = selectedIdx - listHeight + 1;
         }
-        const maxScroll = Math.max(0, len - listHeight);
+        const maxScroll = Math.max(0, filteredCount - listHeight);
         if (scrollOffset > maxScroll) scrollOffset = maxScroll;
         if (scrollOffset < 0) scrollOffset = 0;
     }
 
     function getSelectedRepo(): StarredRepo | null {
-        const idx = filteredIndices[selectedIdx];
-        if (idx === undefined) return null;
-        return repos[idx] ?? null;
+        const repoIdx = filteredIndices[selectedIdx];
+        if (repoIdx === undefined) return null;
+        return repos[repoIdx] ?? null;
     }
 
     function recomputeFilter(): void {
@@ -553,14 +553,14 @@ export function mountAmuletsUI(
                   : statusTone === "error"
                     ? RED
                     : MUTED;
-        const selected = getSelectedRepo();
-        if (!statusMessage && selected) {
-            const target = safeTargetPath(config.cloneDir, selected);
+        const selectedRepo = getSelectedRepo();
+        if (!statusMessage && selectedRepo) {
+            const target = safeTargetPath(config.cloneDir, selectedRepo);
             if (!target) {
-                statusText.content = t`${fg(RED)(truncate(` invalid repository path: ${selected.fullName}`, Math.max(10, renderer.width)))}`;
+                statusText.content = t`${fg(RED)(truncate(` invalid repository path: ${selectedRepo.fullName}`, Math.max(10, renderer.width)))}`;
                 return;
             }
-            if (clonedSet.has(selected.fullName)) {
+            if (clonedSet.has(selectedRepo.fullName)) {
                 const maxPrefix = Math.max(10, renderer.width - 36);
                 const prefix = truncate(
                     ` ● ${formatShortPath(target)}`,
@@ -576,9 +576,9 @@ export function mountAmuletsUI(
     }
 
     function renderFooter(): void {
-        const selected = getSelectedRepo();
-        const isSelectedCloned = selected
-            ? clonedSet.has(selected.fullName)
+        const selectedRepo = getSelectedRepo();
+        const isSelectedCloned = selectedRepo
+            ? clonedSet.has(selectedRepo.fullName)
             : false;
         const hints = (() => {
             switch (mode.kind) {
@@ -750,37 +750,41 @@ export function mountAmuletsUI(
     }
 
     async function handleCloneOrDelete(): Promise<void> {
-        const repo = getSelectedRepo();
-        if (!repo) return;
-        if (busyRepos.has(repo.fullName)) {
-            setStatus(`${repo.fullName} is already busy…`, "warn");
+        const selectedRepo = getSelectedRepo();
+        if (!selectedRepo) return;
+        if (busyRepos.has(selectedRepo.fullName)) {
+            setStatus(`${selectedRepo.fullName} is already busy…`, "warn");
             return;
         }
 
-        const targetPath = safeTargetPath(config.cloneDir, repo);
+        const targetPath = safeTargetPath(config.cloneDir, selectedRepo);
         if (!targetPath) {
             setStatus(
-                `Refusing unsafe repository path: ${repo.fullName}`,
+                `Refusing unsafe repository path: ${selectedRepo.fullName}`,
                 "error",
             );
             return;
         }
-        if (clonedSet.has(repo.fullName)) {
-            mode = { kind: "confirm-delete", repo, targetPath };
+        if (clonedSet.has(selectedRepo.fullName)) {
+            mode = {
+                kind: "confirm-delete",
+                repo: selectedRepo,
+                targetPath,
+            };
             render();
             return;
         }
 
         const cloneDirSnapshot = config.cloneDir;
-        busyRepos.add(repo.fullName);
-        setStatus(`Cloning ${repo.fullName}…`, "warn");
+        busyRepos.add(selectedRepo.fullName);
+        setStatus(`Cloning ${selectedRepo.fullName}…`, "warn");
         try {
             await deps.cloneRepo(
-                repo,
+                selectedRepo,
                 { ...config, cloneDir: cloneDirSnapshot },
                 (line) => {
                     if (destroyed) return;
-                    statusMessage = `${repo.fullName}: ${line}`;
+                    statusMessage = `${selectedRepo.fullName}: ${line}`;
                     statusTone = "warn";
                     renderPromptBar();
                 },
@@ -789,20 +793,23 @@ export function mountAmuletsUI(
             if (destroyed) return;
             if (config.cloneDir === cloneDirSnapshot) {
                 cloneStateVersion++;
-                if (repos.some((r) => r.fullName === repo.fullName)) {
-                    clonedSet.add(repo.fullName);
+                if (repos.some((r) => r.fullName === selectedRepo.fullName)) {
+                    clonedSet.add(selectedRepo.fullName);
                 }
             }
             setStatus(
-                `Cloned ${repo.fullName} → ${formatShortPath(targetPath)}`,
+                `Cloned ${selectedRepo.fullName} → ${formatShortPath(targetPath)}`,
                 "ok",
             );
         } catch (err) {
             if (destroyed) return;
             const msg = errorMessage(err);
-            setStatus(`Clone failed (${repo.fullName}): ${msg}`, "error");
+            setStatus(
+                `Clone failed (${selectedRepo.fullName}): ${msg}`,
+                "error",
+            );
         } finally {
-            busyRepos.delete(repo.fullName);
+            busyRepos.delete(selectedRepo.fullName);
             if (!destroyed) render();
         }
     }
@@ -1028,19 +1035,19 @@ export function mountAmuletsUI(
     promptInput.on(InputRenderableEvents.ENTER, onInputEnter);
 
     function handleOpenInEditor(): void {
-        const repo = getSelectedRepo();
-        if (!repo) return;
-        if (!clonedSet.has(repo.fullName)) {
+        const selectedRepo = getSelectedRepo();
+        if (!selectedRepo) return;
+        if (!clonedSet.has(selectedRepo.fullName)) {
             setStatus(
-                `Clone ${repo.fullName} first (press enter/space).`,
+                `Clone ${selectedRepo.fullName} first (press enter/space).`,
                 "warn",
             );
             return;
         }
-        const targetPath = safeTargetPath(config.cloneDir, repo);
+        const targetPath = safeTargetPath(config.cloneDir, selectedRepo);
         if (!targetPath) {
             setStatus(
-                `Refusing unsafe repository path: ${repo.fullName}`,
+                `Refusing unsafe repository path: ${selectedRepo.fullName}`,
                 "error",
             );
             return;
@@ -1050,13 +1057,13 @@ export function mountAmuletsUI(
             setStatus("No editor found. Set $VISUAL or $EDITOR.", "error");
             return;
         }
-        setStatus(`Opening ${repo.fullName} in ${editor.label}…`, "ok");
+        setStatus(`Opening ${selectedRepo.fullName} in ${editor.label}…`, "ok");
         void deps
             .openInEditor(targetPath, editor, renderer)
             .then(() => {
                 if (!destroyed) {
                     setStatus(
-                        `Opened ${repo.fullName} in ${editor.label}.`,
+                        `Opened ${selectedRepo.fullName} in ${editor.label}.`,
                         "ok",
                     );
                 }

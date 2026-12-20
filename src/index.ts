@@ -215,11 +215,15 @@ async function main(): Promise<void> {
             cached && isCacheFresh(cached)
                 ? cached.repos
                 : await (async () => {
-                      const res = await fetchAllStarredRepos({
+                      const result = await fetchAllStarredRepos({
                           token: session.token,
                       });
-                      saveStarCache(session.login, res.repos, res.totalCount);
-                      return res.repos;
+                      saveStarCache(
+                          session.login,
+                          result.repos,
+                          result.totalCount,
+                      );
+                      return result.repos;
                   })();
 
         if (args.json) {

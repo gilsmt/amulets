@@ -11,9 +11,9 @@ export function filterRepos(
 ): number[] {
     const trimmed = query.trim().toLowerCase();
     if (trimmed.length === 0) {
-        const all = new Array<number>(repos.length);
-        for (let i = 0; i < repos.length; i++) all[i] = i;
-        return all;
+        const indices = new Array<number>(repos.length);
+        for (let i = 0; i < repos.length; i++) indices[i] = i;
+        return indices;
     }
 
     const tokens = trimmed.split(/\s+/);
@@ -24,8 +24,8 @@ export function filterRepos(
         if (!repo) continue;
         const fullName = repo.fullName.toLowerCase();
         const name = repo.name.toLowerCase();
-        const lang = repo.language.toLowerCase();
-        const desc = repo.description.toLowerCase();
+        const language = repo.language.toLowerCase();
+        const description = repo.description.toLowerCase();
 
         let totalScore = 0;
         let matched = true;
@@ -41,11 +41,11 @@ export function filterRepos(
                 totalScore += 40;
             } else if (fullName.includes(token)) {
                 totalScore += 30;
-            } else if (lang === token) {
+            } else if (language === token) {
                 totalScore += 25;
-            } else if (lang.startsWith(token)) {
+            } else if (language.startsWith(token)) {
                 totalScore += 20;
-            } else if (desc.includes(token)) {
+            } else if (description.includes(token)) {
                 totalScore += 10;
             } else {
                 matched = false;

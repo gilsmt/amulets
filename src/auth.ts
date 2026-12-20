@@ -80,11 +80,11 @@ export async function fetchViewerLogin(
     if (!res.ok) {
         throw new Error(`GitHub authentication failed (${res.status})`);
     }
-    const data = (await res.json()) as { login?: string };
-    if (!data.login) {
+    const { login } = (await res.json()) as { login?: string };
+    if (!login) {
         throw new Error("GitHub response missing user login");
     }
-    return data.login;
+    return login;
 }
 
 export async function resolveAuthSession(): Promise<AuthSession | null> {
