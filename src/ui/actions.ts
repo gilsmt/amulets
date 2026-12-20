@@ -554,6 +554,21 @@ export function createUIActions(ctx: ActionsContext) {
         }
     }
 
+    async function saveVerifiedToken(
+        token: string,
+        controller: AbortController,
+        message: (login: string) => string,
+    ): Promise<void> {
+        const session = await enqueueKeychainOp(() => {
+            if (isAuthStale(controller)) {
+                throw new Error("Authentication cancelled");
+            }
+            return deps.authenticateAndSaveToken(token, controller.signal);
+        });
+        if (isAuthStale(controller)) return;
+        applyAuthSession(session, message(session.login));
+    }
+
     async function startDeviceFlow(): Promise<void> {
         const clientId = deps.resolveClientId(state.config.clientId);
         if (!clientId) {
@@ -580,16 +595,10 @@ export function createUIActions(ctx: ActionsContext) {
                 controller.signal,
             );
             if (isAuthStale(controller)) return;
-            const session = await enqueueKeychainOp(() => {
-                if (isAuthStale(controller)) {
-                    throw new Error("Authentication cancelled");
-                }
-                return deps.authenticateAndSaveToken(token, controller.signal);
-            });
-            if (isAuthStale(controller)) return;
-            applyAuthSession(
-                session,
-                `Signed in as @${session.login} (keychain).`,
+            await saveVerifiedToken(
+                token,
+                controller,
+                (login) => `Signed in as @${login} (keychain).`,
             );
         } catch (err) {
             if (isAuthStale(controller)) return;
@@ -611,16 +620,10 @@ export function createUIActions(ctx: ActionsContext) {
         const controller = beginAuthAttempt();
         setStatus("Verifying token with GitHub…", "warn");
         try {
-            const session = await enqueueKeychainOp(() => {
-                if (isAuthStale(controller)) {
-                    throw new Error("Authentication cancelled");
-                }
-                return deps.authenticateAndSaveToken(token, controller.signal);
-            });
-            if (isAuthStale(controller)) return;
-            applyAuthSession(
-                session,
-                `Signed in as @${session.login} (saved to OS Keychain).`,
+            await saveVerifiedToken(
+                token,
+                controller,
+                (login) => `Signed in as @${login} (saved to OS Keychain).`,
             );
         } catch (err) {
             if (isAuthStale(controller)) return;

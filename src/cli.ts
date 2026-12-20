@@ -20,6 +20,7 @@ import {
     cloneRepo,
     deleteLocalRepo,
     findLocalRepoPath,
+    hasControlOrWhitespace,
     safeRepoTargetPath,
     scanLocalRepos,
 } from "./git.ts";
@@ -27,9 +28,9 @@ import { fetchAllStarredRepos, getRepoWebUrl } from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
 
-export const VERSION = "0.4.1";
+const VERSION = "0.4.1";
 
-export const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
+const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
 Usage:
   amulets [options]
@@ -211,14 +212,6 @@ export const defaultCliDeps: CliDeps = {
 
 function writeJson(deps: CliDeps, payload: unknown): void {
     deps.writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
-}
-
-function hasControlOrWhitespace(str: string): boolean {
-    for (let i = 0; i < str.length; i++) {
-        const code = str.charCodeAt(i);
-        if (code <= 0x20 || code === 0x7f) return true;
-    }
-    return false;
 }
 
 function requireSingleRepoArg(
