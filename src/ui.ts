@@ -807,18 +807,32 @@ export function mountAmuletsUI(
         }
     }
 
-    function confirmDelete(): void {
+    async function confirmDelete(): Promise<void> {
         if (mode.kind !== "confirm-delete") return;
         const { repo } = mode;
         mode = { kind: "browse" };
+        if (busyRepos.has(repo.fullName)) {
+            setStatus(`${repo.fullName} is already busy…`, "warn");
+            return;
+        }
+        const cloneDirSnapshot = config.cloneDir;
+        busyRepos.add(repo.fullName);
+        setStatus(`Deleting ${repo.fullName}…`, "warn");
         try {
-            const removed = deps.deleteClonedRepo(config.cloneDir, repo);
-            clonedSet.delete(repo.fullName);
-            cloneStateVersion++;
+            const removed = await deps.deleteClonedRepo(cloneDirSnapshot, repo);
+            if (destroyed) return;
+            if (config.cloneDir === cloneDirSnapshot) {
+                cloneStateVersion++;
+                clonedSet.delete(repo.fullName);
+            }
             setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
         } catch (err) {
+            if (destroyed) return;
             const msg = errorMessage(err);
             setStatus(`Delete failed: ${msg}`, "error");
+        } finally {
+            busyRepos.delete(repo.fullName);
+            if (!destroyed) render();
         }
     }
 
@@ -1160,7 +1174,7 @@ export function mountAmuletsUI(
 
     function handleConfirmDeleteKey(key: KeyEvent): void {
         if (key.name === "y" || key.name === "return") {
-            confirmDelete();
+            void confirmDelete();
         } else if (key.name === "n" || key.name === "escape") {
             mode = { kind: "browse" };
             setStatus("Delete cancelled.", "normal");

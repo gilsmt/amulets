@@ -65,7 +65,7 @@ describe("config & path safety", () => {
         expect(() => expandPath("   ")).toThrow();
     });
 
-    test("deleteClonedRepo removes git repo and cleans empty owner dir", () => {
+    test("deleteClonedRepo removes git repo and cleans empty owner dir", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-del-"));
         try {
             const repoDir = join(base, "acme", "widget");
@@ -74,7 +74,7 @@ describe("config & path safety", () => {
                 true,
             );
 
-            deleteClonedRepo(base, { owner: "acme", name: "widget" });
+            await deleteClonedRepo(base, { owner: "acme", name: "widget" });
             expect(existsSync(repoDir)).toBe(false);
             expect(existsSync(join(base, "acme"))).toBe(false);
         } finally {
@@ -82,7 +82,7 @@ describe("config & path safety", () => {
         }
     });
 
-    test("ignores and refuses to delete ordinary non-git directories", () => {
+    test("ignores and refuses to delete ordinary non-git directories", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-nongit-"));
         try {
             const docDir = join(base, "acme", "tool");
@@ -92,9 +92,9 @@ describe("config & path safety", () => {
             expect(isRepoCloned(base, { owner: "acme", name: "tool" })).toBe(
                 false,
             );
-            expect(() =>
+            await expect(
                 deleteClonedRepo(base, { owner: "acme", name: "tool" }),
-            ).toThrow(/non-git/);
+            ).rejects.toThrow(/non-git/);
             expect(existsSync(join(docDir, "notes.txt"))).toBe(true);
         } finally {
             rmSync(base, { recursive: true, force: true });
@@ -132,7 +132,7 @@ describe("config & path safety", () => {
         }
     });
 
-    test("deleteClonedRepo blocks symlink traversal outside cloneDir", () => {
+    test("deleteClonedRepo blocks symlink traversal outside cloneDir", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-sym-base-"));
         const outside = mkdtempSync(join(tmpdir(), "amulets-sym-out-"));
         try {
@@ -143,9 +143,9 @@ describe("config & path safety", () => {
             // Symlink <base>/evil -> <outside>
             symlinkSync(outside, join(base, "evil"));
 
-            expect(() =>
+            await expect(
                 deleteClonedRepo(base, { owner: "evil", name: "victim" }),
-            ).toThrow();
+            ).rejects.toThrow();
             expect(existsSync(join(victimDir, "keep.txt"))).toBe(true);
         } finally {
             rmSync(base, { recursive: true, force: true });

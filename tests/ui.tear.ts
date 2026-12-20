@@ -227,7 +227,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     });
                     return d.promise;
                 },
-                deleteClonedRepo: (cloneDir, repo) => {
+                deleteClonedRepo: async (cloneDir, repo) => {
                     const key = `${repo.owner}/${repo.name}`;
                     getDirSet(instance, cloneDir).delete(key);
                     instance.deletedCount++;

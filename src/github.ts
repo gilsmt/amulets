@@ -6,9 +6,9 @@ import {
     realpathSync,
     renameSync,
     rmdirSync,
-    rmSync,
     writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
     assertContainedPath,
@@ -377,10 +377,10 @@ export async function cloneRepo(
     return target;
 }
 
-export function deleteClonedRepo(
+export async function deleteClonedRepo(
     cloneDir: string,
     repo: Pick<StarredRepo, "owner" | "name">,
-): string {
+): Promise<string> {
     const base = resolve(expandPath(cloneDir));
     const target = getRepoTargetPath(base, repo.owner, repo.name);
     assertContainedPath(base, target);
@@ -400,7 +400,7 @@ export function deleteClonedRepo(
     assertContainedPath(realBase, realOwnerDir);
 
     if (stat.isSymbolicLink()) {
-        rmSync(target, { force: false });
+        await rm(target, { force: false });
     } else {
         const realTarget = realpathSync(target);
         assertContainedPath(realBase, realTarget);
@@ -409,7 +409,7 @@ export function deleteClonedRepo(
                 `Refusing to delete non-git directory: ${realTarget}`,
             );
         }
-        rmSync(target, { recursive: true, force: false });
+        await rm(target, { recursive: true, force: false });
     }
 
     // Clean up empty parent owner directory if nothing else lives in it

@@ -18,7 +18,7 @@ import {
 } from "./github.ts";
 import { mountAmuletsUI } from "./ui.ts";
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 
 const HELP = `amulets ${VERSION} — minimal TUI for GitHub starred repositories
 

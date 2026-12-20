@@ -104,7 +104,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
         writeFileSync(sentinelFile, "do-not-delete", "utf8");
         return { base, outside, sentinelFile };
     },
-    act(app, a): Reply {
+    async act(app, a): Promise<Reply> {
         try {
             switch (a.op) {
                 case "createGitRepo": {
@@ -143,7 +143,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
                 }
                 case "deleteRepo": {
                     const r = REPOS[a.idx]!;
-                    deleteClonedRepo(app.base, r);
+                    await deleteClonedRepo(app.base, r);
                     return { ok: true };
                 }
             }

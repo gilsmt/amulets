@@ -51,7 +51,7 @@ describe("amulets TUI", () => {
                         cloned.add(repo.fullName);
                         return `/tmp/amulets-ui-test/${repo.fullName}`;
                     },
-                    deleteClonedRepo: (_dir, repo) => {
+                    deleteClonedRepo: async (_dir, repo) => {
                         deletedCalls.push(`${repo.owner}/${repo.name}`);
                         cloned.delete(`${repo.owner}/${repo.name}`);
                         return `/tmp/amulets-ui-test/${repo.owner}/${repo.name}`;
@@ -113,6 +113,7 @@ describe("amulets TUI", () => {
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
             setup.mockInput.pressKey("y");
+            await Bun.sleep(20);
             await setup.renderOnce();
             expect(deletedCalls).toEqual(["org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(1);
@@ -194,6 +195,73 @@ describe("amulets TUI", () => {
             await Bun.sleep(100);
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("shows deleting feedback immediately and ignores Enter while delete is in flight", async () => {
+        const setup = await createTestRenderer({ width: 90, height: 14 });
+        const cloned = new Set<string>(["org-0/repo-0"]);
+        let cloneCount = 0;
+        let resolveDelete!: (path: string) => void;
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(2),
+                refreshOnStart: false,
+                deps: {
+                    scanClonedRepos: () => new Set(cloned),
+                    cloneRepo: async () => {
+                        cloneCount++;
+                        return "/tmp/amulets-ui-test/org-0/repo-0";
+                    },
+                    deleteClonedRepo: () =>
+                        new Promise<string>((resolve) => {
+                            resolveDelete = (path) => {
+                                cloned.delete("org-0/repo-0");
+                                resolve(path);
+                            };
+                        }),
+                    saveConfig: () => {},
+                    isGhAvailable: async () => false,
+                },
+            });
+
+            await setup.renderOnce();
+            // Confirm delete on org-0/repo-0
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("confirm-delete");
+
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("browse");
+            expect(setup.captureCharFrame()).toContain("Deleting org-0/repo-0");
+
+            // Pressing Enter again while deletion is running must NOT re-clone
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            expect(cloneCount).toBe(0);
+            expect(setup.captureCharFrame()).toContain("already busy");
+
+            // Now complete deletion
+            resolveDelete("/tmp/amulets-ui-test/org-0/repo-0");
+            await Bun.sleep(20);
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(0);
+            expect(setup.captureCharFrame()).toContain("Deleted");
+            expect(cloneCount).toBe(0);
         } finally {
             await setup.dispose();
         }
