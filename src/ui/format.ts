@@ -282,6 +282,10 @@ export function formatPromptBar(
         };
     }
 
+    if (state.mode.kind === "auth" || state.mode.kind === "auth-device") {
+        return { showInput: false, prefix: "", status: "", placeholder: "" };
+    }
+
     const queryPrefix = state.query.length > 0 ? ` /${state.query} ` : "";
     const prefix = queryPrefix ? t`${fg(theme.accent)(queryPrefix)}` : "";
     const remaining = Math.max(10, safeWidth - Bun.stringWidth(queryPrefix));

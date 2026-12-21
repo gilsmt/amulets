@@ -651,4 +651,84 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("hides browse-mode repo actions from prompt bar in auth and device-flow views", async () => {
+        const setup = await createTestRenderer({ width: 96, height: 14 });
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/repo-0"],
+        ]);
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(2),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    resolveClientId: () => "test-client-id",
+                    requestDeviceCode: async () => ({
+                        deviceCode: "dev-code",
+                        userCode: "ABCD-1234",
+                        verificationUri: "https://github.com/login/device",
+                        expiresIn: 900,
+                        interval: 5,
+                    }),
+                    pollDeviceToken: (_clientId, _device, signal) =>
+                        new Promise<string>((_resolve, reject) => {
+                            signal?.addEventListener("abort", () => {
+                                reject(new Error("Device login cancelled"));
+                            });
+                        }),
+                    detectEditor: () => ({
+                        cmd: "code",
+                        args: [],
+                        label: "code",
+                        isTerminal: false,
+                    }),
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain("[e] code");
+
+            setup.mockInput.pressKey("a");
+            await Bun.sleep(10);
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("auth");
+            const authFrame = setup.captureCharFrame();
+            expect(authFrame).toContain("GitHub Authentication");
+            expect(authFrame).not.toContain("[e] code");
+            expect(authFrame).not.toContain("[o] github");
+            expect(authFrame).not.toContain("[↵] delete");
+
+            setup.mockInput.pressKey("d");
+            await Bun.sleep(10);
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("auth-device");
+            const deviceFrame = setup.captureCharFrame();
+            expect(deviceFrame).toContain("ABCD-1234");
+            expect(deviceFrame).not.toContain("[e] code");
+            expect(deviceFrame).not.toContain("[o] github");
+            expect(deviceFrame).not.toContain("[↵] delete");
+
+            setup.mockInput.pressEscape();
+            await Bun.sleep(100);
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("browse");
+        } finally {
+            await setup.dispose();
+        }
+    });
 });
