@@ -751,26 +751,27 @@ export async function runCli(
         return 0;
     }
 
+    const wantsStarOutput = values.print || values.json;
+    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY;
+
+    if (!wantsStarOutput && !isInteractive && values.refresh) {
+        throw new Error(
+            "--refresh requires --print, --json, or an interactive TTY.\n  Example: amulets --print --refresh",
+        );
+    }
+
     const config = deps.loadConfig();
     if (dir !== undefined) {
         config.cloneDir = dir;
         deps.saveConfig(config);
     }
 
-    const wantsStarOutput = values.print || values.json;
-    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY;
-
     if (!wantsStarOutput && !isInteractive) {
-        if (dir !== undefined && !values.refresh) {
+        if (dir !== undefined) {
             deps.writeStdout(
                 `Clone directory set to ${formatShortPath(dir)}.\n`,
             );
             return 0;
-        }
-        if (values.refresh) {
-            throw new Error(
-                "--refresh requires --print, --json, or an interactive TTY.\n  Example: amulets --print --refresh",
-            );
         }
         deps.writeStderr(
             "amulets: Interactive TUI requires a TTY.\n  List stars:  amulets --print\n  JSON output: amulets --json\n  Clone repo:  amulets clone <owner/repo>\n  Help:        amulets --help\n",

@@ -291,6 +291,7 @@ describe("CLI for agents", () => {
                 refreshNonTty.deps,
             ),
         ).rejects.toThrow(/--refresh requires/);
+        expect(refreshNonTty.savedConfig).toBeNull();
     });
 
     test("clone is idempotent, supports --dry-run, overrides --dir without saving config, and records history", async () => {
