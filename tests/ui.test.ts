@@ -731,4 +731,70 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("Ctrl+C cancels filter and delete confirmation like Esc and ignores modified input nav keys", async () => {
+        const setup = await createTestRenderer({
+            width: 96,
+            height: 14,
+            exitOnCtrlC: false,
+        });
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/repo-0"],
+        ]);
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(5),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    findLocalRepoPath: (_dir, repo) =>
+                        local.get(`${repo.owner}/${repo.name}`) ?? null,
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+
+            setup.mockInput.pressKey("/");
+            await setup.renderOnce();
+            await setup.mockInput.typeText("repo-");
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("filter");
+            expect(ui.getState().query).toBe("repo-");
+
+            setup.mockInput.pressArrow("down", { ctrl: true });
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(0);
+
+            setup.mockInput.pressCtrlC();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("browse");
+            expect(ui.getState().query).toBe("");
+            expect(ui.getState().filteredCount).toBe(5);
+
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("confirm-delete");
+
+            setup.mockInput.pressCtrlC();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("browse");
+            expect(setup.captureCharFrame()).toContain("Delete cancelled.");
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

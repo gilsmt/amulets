@@ -760,14 +760,11 @@ export async function runCli(
         );
     }
 
-    const config = deps.loadConfig();
-    if (dir !== undefined) {
-        config.cloneDir = dir;
-        deps.saveConfig(config);
-    }
-
     if (!wantsStarOutput && !isInteractive) {
         if (dir !== undefined) {
+            const config = deps.loadConfig();
+            config.cloneDir = dir;
+            deps.saveConfig(config);
             deps.writeStdout(
                 `Clone directory set to ${formatShortPath(dir)}.\n`,
             );
@@ -780,20 +777,31 @@ export async function runCli(
     }
 
     const session = await deps.resolveAuthSession();
+    if (wantsStarOutput && !session) {
+        throw unauthenticatedError();
+    }
+
+    const config = deps.loadConfig();
+    if (dir !== undefined) {
+        config.cloneDir = dir;
+        deps.saveConfig(config);
+    }
 
     if (wantsStarOutput) {
-        if (!session) {
-            throw unauthenticatedError();
-        }
+        const authSession = session!;
         const cached = values.refresh
             ? null
-            : deps.loadStarCache(session.login);
+            : deps.loadStarCache(authSession.login);
         let repos = cached && isCacheFresh(cached) ? cached.repos : null;
         if (!repos) {
             const result = await deps.fetchAllStarredRepos({
-                token: session.token,
+                token: authSession.token,
             });
-            deps.saveStarCache(session.login, result.repos, result.totalCount);
+            deps.saveStarCache(
+                authSession.login,
+                result.repos,
+                result.totalCount,
+            );
             repos = result.repos;
         }
 

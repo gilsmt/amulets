@@ -432,10 +432,28 @@ export function mountAmuletsUI(
         setMode({ kind: "browse" });
     }
 
+    function cancelFilter(): void {
+        state.query = "";
+        promptInput.value = "";
+        recomputeFilter(state, getListHeight());
+        setMode({ kind: "browse" });
+    }
+
+    function cancelConfirmDelete(): void {
+        state.status = { text: "Delete cancelled.", tone: "normal" };
+        setMode({ kind: "browse" });
+    }
+
     function handleCtrlC(): void {
         switch (state.mode.kind) {
             case "browse":
                 requestExit();
+                return;
+            case "filter":
+                cancelFilter();
+                return;
+            case "confirm-delete":
+                cancelConfirmDelete();
                 return;
             case "auth-device":
                 cancelDeviceFlow();
@@ -483,8 +501,7 @@ export function mountAmuletsUI(
         if (key.name === "y" || key.name === "return") {
             void actions.confirmDelete();
         } else if (key.name === "n" || key.name === "escape") {
-            state.status = { text: "Delete cancelled.", tone: "normal" };
-            setMode({ kind: "browse" });
+            cancelConfirmDelete();
         }
     }
 
@@ -517,14 +534,14 @@ export function mountAmuletsUI(
     }
 
     function handleInputModeKey(key: KeyEvent): void {
+        if (key.meta || key.ctrl) return;
         if (key.name === "escape") {
             key.stopPropagation();
             if (state.mode.kind === "filter") {
-                state.query = "";
-                promptInput.value = "";
-                recomputeFilter(state, getListHeight());
+                cancelFilter();
+            } else {
+                setMode({ kind: "browse" });
             }
-            setMode({ kind: "browse" });
             return;
         }
         if (
@@ -643,7 +660,7 @@ export function mountAmuletsUI(
                 return;
             case "auth-device":
                 key.stopPropagation();
-                if (key.name === "escape") {
+                if (!key.meta && !key.ctrl && key.name === "escape") {
                     cancelDeviceFlow();
                 }
                 return;

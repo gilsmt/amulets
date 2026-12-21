@@ -292,6 +292,14 @@ describe("CLI for agents", () => {
             ),
         ).rejects.toThrow(/--refresh requires/);
         expect(refreshNonTty.savedConfig).toBeNull();
+
+        const unauthDirPrint = createMockCli({
+            resolveAuthSession: async () => null,
+        });
+        await expect(
+            runCli(["--dir", "/tmp/my-clones", "--print"], unauthDirPrint.deps),
+        ).rejects.toThrow(/Not authenticated/);
+        expect(unauthDirPrint.savedConfig).toBeNull();
     });
 
     test("clone is idempotent, supports --dry-run, overrides --dir without saving config, and records history", async () => {
