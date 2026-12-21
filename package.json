@@ -36,5 +36,8 @@
     "repository": {
         "type": "git",
         "url": "git+https://github.com/gilsmt/amulets.git"
+    },
+    "bugs": {
+        "url": "https://github.com/gilsmt/amulets/issues"
     }
 }
