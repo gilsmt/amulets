@@ -432,7 +432,9 @@ export function createUIActions(ctx: ActionsContext) {
     function openSelectedInEditor(): void {
         const repo = getSelectedRepo(state);
         if (!repo) return;
-        const localPath = state.localRepos.get(repo.fullName);
+        const localPath =
+            state.localRepos.get(repo.fullName) ??
+            deps.findLocalRepoPath(state.config.cloneDir, repo);
         if (!localPath) {
             setStatus(
                 `Clone ${repo.fullName} first (press enter/space).`,
@@ -440,6 +442,7 @@ export function createUIActions(ctx: ActionsContext) {
             );
             return;
         }
+        state.localRepos.set(repo.fullName, localPath);
         const editor = ctx.primaryEditor;
         if (!editor) {
             setStatus("No editor found. Set $VISUAL or $EDITOR.", "error");

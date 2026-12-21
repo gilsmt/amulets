@@ -217,6 +217,57 @@ describe("amulets TUI", () => {
         }
     });
 
+    test("opens repo in editor if it appeared on disk externally", async () => {
+        const setup = await createTestRenderer({ width: 90, height: 14 });
+        const editorCalls: string[] = [];
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(1),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    findLocalRepoPath: () => "/tmp/amulets-ui-test/repo-0",
+                    detectEditor: () => ({
+                        cmd: "code",
+                        args: [],
+                        label: "code",
+                        isTerminal: false,
+                    }),
+                    openInEditor: async (targetPath, editor) => {
+                        editorCalls.push(`${editor.label}:${targetPath}`);
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(0);
+
+            setup.mockInput.pressKey("e");
+            await Bun.sleep(10);
+            await setup.renderOnce();
+
+            expect(editorCalls).toEqual(["code:/tmp/amulets-ui-test/repo-0"]);
+            expect(ui.getState().clonedCount).toBe(1);
+            expect(setup.captureCharFrame()).toContain("Opened org-0/repo-0");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
     test("masks PAT entry and accepts pasted tokens", async () => {
         const setup = await createTestRenderer({ width: 80, height: 12 });
         try {
