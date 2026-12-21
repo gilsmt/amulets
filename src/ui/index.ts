@@ -551,6 +551,16 @@ export function mountAmuletsUI(
     function handleBrowseKey(key: KeyEvent): void {
         if (key.meta) return;
         const pageStep = Math.max(1, getListHeight() - 2);
+        if (key.ctrl) {
+            if (key.name === "d") {
+                key.stopPropagation();
+                moveSelection(pageStep);
+            } else if (key.name === "u") {
+                key.stopPropagation();
+                moveSelection(-pageStep);
+            }
+            return;
+        }
 
         if (key.name === "q") {
             key.stopPropagation();
@@ -570,10 +580,10 @@ export function mountAmuletsUI(
         } else if (key.name === "k" || key.name === "up") {
             key.stopPropagation();
             moveSelection(-1);
-        } else if (key.name === "pagedown" || (key.ctrl && key.name === "d")) {
+        } else if (key.name === "pagedown") {
             key.stopPropagation();
             moveSelection(pageStep);
-        } else if (key.name === "pageup" || (key.ctrl && key.name === "u")) {
+        } else if (key.name === "pageup") {
             key.stopPropagation();
             moveSelection(-pageStep);
         } else if (key.name === "g") {
