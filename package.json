@@ -1,7 +1,10 @@
 {
+    "$schema": "https://json.schemastore.org/package.json",
     "name": "amulets",
+    "version": "0.4.2",
     "private": true,
     "type": "module",
+    "license": "MIT",
     "bin": {
         "amulets": "./src/index.ts"
     },
@@ -28,5 +31,9 @@
     },
     "dependencies": {
         "@opentui/core": "0.9.19"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/gilsmt/amulets.git"
     }
 }

@@ -1,4 +1,5 @@
 import { parseArgs as parseNodeArgs } from "node:util";
+import { version as VERSION } from "../package.json" with { type: "json" };
 import {
     authenticateAndSaveToken,
     deleteKeychainToken,
@@ -27,8 +28,6 @@ import {
 import { fetchAllStarredRepos, getRepoWebUrl } from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
-
-const VERSION = "0.4.1";
 
 const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
