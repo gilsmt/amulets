@@ -37,7 +37,7 @@ bun install -g @gilsmt/amulets
 
 Amulets requires `git`.
 
-### Build from source
+### (Optional) Build from source
 
 ```bash
 bun install
