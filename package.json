@@ -21,7 +21,8 @@
     "devDependencies": {
         "@anomaly/tear": "^0.4.0",
         "@types/bun": "^1.5.0",
-        "@types/node": "^26.6.12"
+        "@types/node": "^26.6.12",
+        "mitata": "^1.0.34"
     },
     "peerDependencies": {
         "typescript": "^7"
