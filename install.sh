@@ -35,6 +35,24 @@ case "$ARCH" in
         ;;
 esac
 
+if [ "$OS" = "linux" ]; then
+    IS_MUSL=0
+    if command -v ldd >/dev/null 2>&1; then
+        if ldd --version 2>&1 | grep -qi musl; then
+            IS_MUSL=1
+        fi
+    elif [ "$ARCH" = "x64" ] && [ -e /lib/ld-musl-x86_64.so.1 ]; then
+        IS_MUSL=1
+    elif [ "$ARCH" = "arm64" ] && [ -e /lib/ld-musl-aarch64.so.1 ]; then
+        IS_MUSL=1
+    fi
+    if [ "$IS_MUSL" -eq 1 ]; then
+        echo "amulets installer: prebuilt linux-${ARCH} binaries require glibc (musl is not yet supported)" >&2
+        echo "Build from source instead: https://github.com/${REPO}#build-from-source" >&2
+        exit 1
+    fi
+fi
+
 ARCHIVE="amulets-${OS}-${ARCH}.tar.gz"
 if [ "$VERSION" = "latest" ]; then
     BASE_URL="https://github.com/${REPO}/releases/latest/download"

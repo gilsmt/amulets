@@ -13,7 +13,6 @@ import pkg from "../package.json" with { type: "json" };
 const ROOT_DIR = resolve(import.meta.dir, "..");
 const MAIN_PACKAGE = "@gilsmt/amulets";
 const HOMEPAGE_URL = "https://github.com/gilsmt/amulets#readme";
-const BUGS_URL = "https://github.com/gilsmt/amulets/issues";
 const DESCRIPTION =
     "Minimal TUI and CLI for browsing, cloning, and managing GitHub starred repositories";
 const REQUIRED_LICENSE_FILES = [
@@ -167,7 +166,7 @@ for (const target of selectedTargets) {
         license: pkg.license,
         repository: pkg.repository,
         homepage: HOMEPAGE_URL,
-        bugs: { url: BUGS_URL },
+        bugs: pkg.bugs,
         os: [target.os],
         cpu: [target.cpu],
         ...(target.libc ? { libc: target.libc } : {}),
@@ -203,7 +202,7 @@ writeJson(join(mainDir, "package.json"), {
     license: pkg.license,
     repository: pkg.repository,
     homepage: HOMEPAGE_URL,
-    bugs: { url: BUGS_URL },
+    bugs: pkg.bugs,
     keywords: [
         "github",
         "stars",

@@ -1,11 +1,21 @@
 version: 2
 
 updates:
-    - package-ecosystem: bun
-      directories:
-          - "/" # .github/workflows
+    - package-ecosystem: "bun"
+      directory: "/"
       schedule:
-          interval: weekly
+          interval: "weekly"
+      groups:
+          bun-dependencies:
+              patterns:
+                  - "*"
+      commit-message:
+          prefix: "[deps]"
+
+    - package-ecosystem: "github-actions"
+      directory: "/"
+      schedule:
+          interval: "weekly"
       groups:
           github-actions:
               patterns:
