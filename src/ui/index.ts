@@ -537,13 +537,13 @@ export function mountAmuletsUI(
         }
     }
 
-    function moveSelection(delta: number, clearStatus = false): void {
+    function moveSelection(delta: number): void {
         const prevIdx = state.selectedIdx;
         const hadStatus = state.status !== null;
         state.selectedIdx += delta;
         clampSelection(state, getListHeight());
-        if (clearStatus) state.status = null;
-        if (state.selectedIdx !== prevIdx || (clearStatus && hadStatus)) {
+        state.status = null;
+        if (state.selectedIdx !== prevIdx || hadStatus) {
             render();
         }
     }
@@ -566,10 +566,10 @@ export function mountAmuletsUI(
             }
         } else if (key.name === "j" || key.name === "down") {
             key.stopPropagation();
-            moveSelection(1, true);
+            moveSelection(1);
         } else if (key.name === "k" || key.name === "up") {
             key.stopPropagation();
-            moveSelection(-1, true);
+            moveSelection(-1);
         } else if (key.name === "pagedown" || (key.ctrl && key.name === "d")) {
             key.stopPropagation();
             moveSelection(pageStep);
@@ -581,10 +581,7 @@ export function mountAmuletsUI(
             const target = key.shift
                 ? Math.max(0, state.filteredIndices.length - 1)
                 : 0;
-            if (target !== state.selectedIdx) {
-                state.selectedIdx = target;
-                render();
-            }
+            moveSelection(target - state.selectedIdx);
         } else if (key.name === "e") {
             key.stopPropagation();
             actions.openSelectedInEditor();

@@ -512,4 +512,86 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("clears status banner on page and top/bottom navigation just like j/k", async () => {
+        const setup = await createTestRenderer({ width: 96, height: 14 });
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(50),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+
+            setup.mockInput.pressKey("p");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("d", { ctrl: true });
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBeGreaterThan(0);
+            expect(setup.captureCharFrame()).not.toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("p");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("u", { ctrl: true });
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(0);
+            expect(setup.captureCharFrame()).not.toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("p");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("G");
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(49);
+            expect(setup.captureCharFrame()).not.toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("p");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Clone protocol switched",
+            );
+
+            setup.mockInput.pressKey("g");
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(0);
+            expect(setup.captureCharFrame()).not.toContain(
+                "Clone protocol switched",
+            );
+        } finally {
+            await setup.dispose();
+        }
+    });
 });
