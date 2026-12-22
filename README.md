@@ -1,7 +1,5 @@
 # amulets
 
-For humans, to wander and discern. For agents, to follow the patterns worth borrowing.
-
 amulets is a minimal TUI for browsing your GitHub starred projects, cloning the ones worth keeping, and opening them locally — ready for you to study, or for your agent to use as reference.
 
 ![amulets running in Rex terminal](docs/screenshot.png)
