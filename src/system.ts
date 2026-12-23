@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, sep } from "node:path";
+import { expandPath } from "./config.ts";
 
 export interface EditorCommand {
     readonly cmd: string;
@@ -109,8 +110,12 @@ function tokenizeCommand(raw: string): string[] {
 
 export function parseEditorCommand(raw: string): EditorCommand | null {
     const tokens = tokenizeCommand(raw.trim());
-    const cmd = tokens[0];
-    if (!cmd) return null;
+    const rawCmd = tokens[0];
+    if (!rawCmd) return null;
+    const cmd =
+        rawCmd.startsWith("~/") || rawCmd.startsWith(`~${sep}`)
+            ? expandPath(rawCmd)
+            : rawCmd;
     const args = tokens.slice(1);
     const label = basename(cmd);
     const isTerminal =

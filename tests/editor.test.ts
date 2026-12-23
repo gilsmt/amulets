@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { getRepoWebUrl } from "../src/github.ts";
 import {
     buildBrowserCommand,
@@ -57,6 +59,29 @@ describe("editor detection", () => {
         });
         expect(parseEditorCommand("emacs -nw")?.isTerminal).toBe(true);
         expect(parseEditorCommand("cursor")?.isTerminal).toBe(false);
+    });
+
+    test("expands tilde-prefixed VISUAL/EDITOR paths before checking availability", () => {
+        const expectedBin = resolve(join(homedir(), ".local/bin/nvim"));
+        expect(parseEditorCommand("~/.local/bin/nvim --clean")).toEqual({
+            cmd: expectedBin,
+            args: ["--clean"],
+            label: "nvim",
+            isTerminal: true,
+        });
+
+        const detected = detectEditor({
+            env: { EDITOR: "~/.local/bin/nvim --clean" },
+            which: () => null,
+            pathExists: (path) => path === expectedBin,
+            platform: "linux",
+        });
+        expect(detected).toEqual({
+            cmd: expectedBin,
+            args: ["--clean"],
+            label: "nvim",
+            isTerminal: true,
+        });
     });
 
     test("falls back to macOS .app bundle in priority order over lower-priority CLI shim", () => {
