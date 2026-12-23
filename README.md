@@ -98,3 +98,20 @@ amulets --logout                 # Remove stored Keychain token
 | `r`              | Refresh stars from GitHub                                                        |
 | `a`              | Authentication menu                                                              |
 | `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                       |
+
+## Performance
+
+Measured on Apple M3 (macOS arm64) with the standalone AOT-compiled binary:
+
+| Metric                                 | Result                                           |
+| -------------------------------------- | ------------------------------------------------ |
+| CLI startup (`amulets --version`, p50) | ~11 ms                                           |
+| Interactive TUI first frame (p50)      | ~27 ms                                           |
+| Peak memory footprint (TUI)            | ~22 MiB                                          |
+| Filter 5,000 starred repositories      | ~0.2 ms                                          |
+| Load 5,000-repo local star cache       | ~3.6 ms                                          |
+| Download size (`.tar.gz`)              | 23.3 MiB (macOS arm64) / 25–33 MiB (x64 & Linux) |
+
+## License
+
+[MIT](LICENSE)
