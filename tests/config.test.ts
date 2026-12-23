@@ -497,3 +497,137 @@ describe("star cache", () => {
         expect(streamed).toEqual(["acme/alpha", "acme/Beta", "acme/gamma"]);
     });
 });
+
+describe("data access security regressions", () => {
+    test("ignores .git files pointing outside cloneDir and refuses deletion", async () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-gitdir-base-"));
+        const outside = mkdtempSync(join(tmpdir(), "amulets-gitdir-out-"));
+        try {
+            createFakeGitRepo(outside, "https://github.com/acme/secret.git");
+            const trapDir = join(base, "acme", "secret");
+            mkdirSync(trapDir, { recursive: true });
+            writeFileSync(
+                join(trapDir, ".git"),
+                `gitdir: ${join(outside, ".git")}\n`,
+                "utf8",
+            );
+            writeFileSync(join(trapDir, "keep.txt"), "do not delete", "utf8");
+
+            expect(
+                findLocalRepoPath(base, { owner: "acme", name: "secret" }),
+            ).toBeNull();
+            expect(discoverLocalRepos(base).size).toBe(0);
+            await expect(deleteLocalRepo(base, trapDir)).rejects.toThrow(
+                /non-git/,
+            );
+            expect(existsSync(join(trapDir, "keep.txt"))).toBe(true);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    test("ignores symlinked .git/config pointing outside cloneDir", () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-cfglink-base-"));
+        const outside = mkdtempSync(join(tmpdir(), "amulets-cfglink-out-"));
+        try {
+            const outsideCfg = join(outside, "config");
+            writeFileSync(
+                outsideCfg,
+                `[remote "origin"]\n\turl = https://github.com/acme/leaked.git\n`,
+                "utf8",
+            );
+            const repoDir = join(base, "flat-repo");
+            mkdirSync(join(repoDir, ".git"), { recursive: true });
+            symlinkSync(outsideCfg, join(repoDir, ".git", "config"));
+
+            const found = discoverLocalRepos(base);
+            expect(found.has("acme/leaked")).toBe(false);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    test("cloneRepo refuses to overwrite a dangling symlink at target", async () => {
+        const base = mkdtempSync(join(tmpdir(), "amulets-dangling-"));
+        try {
+            mkdirSync(join(base, "acme"), { recursive: true });
+            const target = join(base, "acme", "widget");
+            symlinkSync(join(base, "nonexistent-target"), target);
+            await expect(
+                cloneRepo(makeRepo("acme", "widget"), {
+                    cloneDir: base,
+                    protocol: "https",
+                    shallow: true,
+                }),
+            ).rejects.toThrow(/already exists/);
+        } finally {
+            rmSync(base, { recursive: true, force: true });
+        }
+    });
+
+    test("isSafeGitUrl rejects HTTPS URLs with embedded credentials", () => {
+        expect(
+            isSafeGitUrl("https://user:secret@github.com/acme/repo.git"),
+        ).toBe(false);
+        expect(isSafeGitUrl("https://token@github.com/acme/repo.git")).toBe(
+            false,
+        );
+    });
+
+    test("loadStarCache rejects non-GitHub clone URLs", () => {
+        const prevCacheHome = process.env.XDG_CACHE_HOME;
+        const cacheHome = mkdtempSync(join(tmpdir(), "amulets-cache-host-"));
+        process.env.XDG_CACHE_HOME = cacheHome;
+        try {
+            const valid = makeRepo("acme", "widget");
+            mkdirSync(getCacheDir(), { recursive: true });
+            writeFileSync(
+                getCachePath("octocat"),
+                JSON.stringify({
+                    version: 1,
+                    login: "octocat",
+                    fetchedAt: "2026-12-19T18:00:00Z",
+                    totalCount: 3,
+                    repos: [
+                        valid,
+                        {
+                            ...valid,
+                            cloneUrl: "https://evil.example/acme/widget.git",
+                        },
+                        {
+                            ...valid,
+                            sshUrl: "git@evil.example:acme/widget.git",
+                        },
+                    ],
+                }),
+                "utf8",
+            );
+
+            const cache = loadStarCache("octocat");
+            expect(cache?.repos).toEqual([valid]);
+        } finally {
+            if (prevCacheHome === undefined) {
+                delete process.env.XDG_CACHE_HOME;
+            } else {
+                process.env.XDG_CACHE_HOME = prevCacheHome;
+            }
+            rmSync(cacheHome, { recursive: true, force: true });
+        }
+    });
+
+    test("getCacheDir ignores relative XDG_CACHE_HOME", () => {
+        const prevCacheHome = process.env.XDG_CACHE_HOME;
+        process.env.XDG_CACHE_HOME = "./relative-cache";
+        try {
+            expect(getCacheDir()).toBe(join(homedir(), ".cache", "amulets"));
+        } finally {
+            if (prevCacheHome === undefined) {
+                delete process.env.XDG_CACHE_HOME;
+            } else {
+                process.env.XDG_CACHE_HOME = prevCacheHome;
+            }
+        }
+    });
+});
