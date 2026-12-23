@@ -258,12 +258,12 @@ function parseRepoSlug(
 ): { owner: string; name: string; fullName: string } {
     const trimmed = raw.trim();
     const parts = trimmed.split("/");
-    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    const [owner, name] = parts;
+    if (parts.length !== 2 || !owner || !name) {
         throw new Error(
             `Invalid repository "${raw}". Expected <owner/repo>.\n  Example: amulets ${command} trycompai/comp`,
         );
     }
-    const [owner, name] = parts;
     // Reuse getRepoWebUrl to validate safe GitHub owner/repo path segments.
     getRepoWebUrl({ owner, name });
     return { owner, name, fullName: `${owner}/${name}` };

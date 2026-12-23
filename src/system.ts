@@ -109,14 +109,12 @@ function tokenizeCommand(raw: string): string[] {
 }
 
 export function parseEditorCommand(raw: string): EditorCommand | null {
-    const tokens = tokenizeCommand(raw.trim());
-    const rawCmd = tokens[0];
+    const [rawCmd, ...args] = tokenizeCommand(raw.trim());
     if (!rawCmd) return null;
     const cmd =
         rawCmd.startsWith("~/") || rawCmd.startsWith(`~${sep}`)
             ? expandPath(rawCmd)
             : rawCmd;
-    const args = tokens.slice(1);
     const label = basename(cmd);
     const isTerminal =
         TERMINAL_EDITORS.has(label) ||
