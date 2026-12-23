@@ -819,4 +819,98 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("refuses to open editor while a repo is busy cloning or deleting", async () => {
+        const setup = await createTestRenderer({ width: 96, height: 14 });
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+        ]);
+        const editorCalls: string[] = [];
+        let resolveDelete!: (path: string) => void;
+        let resolveClone!: (path: string) => void;
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(2),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    findLocalRepoPath: (_dir, repo) =>
+                        local.get(`${repo.owner}/${repo.name}`) ?? null,
+                    deleteLocalRepo: () =>
+                        new Promise<string>((resolve) => {
+                            resolveDelete = (path) => {
+                                local.delete("org-0/repo-0");
+                                resolve(path);
+                            };
+                        }),
+                    cloneRepo: () =>
+                        new Promise<string>((resolve) => {
+                            resolveClone = (path) => {
+                                local.set("org-1/repo-1", path);
+                                resolve(path);
+                            };
+                        }),
+                    detectEditor: () => ({
+                        cmd: "code",
+                        args: [],
+                        label: "code",
+                        isTerminal: false,
+                    }),
+                    openInEditor: async (targetPath, editor) => {
+                        editorCalls.push(`${editor.label}:${targetPath}`);
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            setup.mockInput.pressKey("y");
+            await setup.renderOnce();
+
+            setup.mockInput.pressKey("e");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(editorCalls).toEqual([]);
+            expect(setup.captureCharFrame()).toContain(
+                "org-0/repo-0 is already busy",
+            );
+
+            resolveDelete("/tmp/amulets-ui-test/org-0/repo-0");
+            await flushAsync();
+
+            setup.mockInput.pressKey("j");
+            await setup.renderOnce();
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+
+            setup.mockInput.pressKey("e");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(editorCalls).toEqual([]);
+            expect(setup.captureCharFrame()).toContain(
+                "org-1/repo-1 is already busy",
+            );
+
+            resolveClone("/tmp/amulets-ui-test/org-1/repo-1");
+            await flushAsync();
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

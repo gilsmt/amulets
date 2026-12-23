@@ -449,6 +449,10 @@ export function createUIActions(ctx: ActionsContext) {
     function openSelectedInEditor(): void {
         const repo = getSelectedRepo(state);
         if (!repo) return;
+        if (state.busyRepos.has(repo.fullName)) {
+            setStatus(`${repo.fullName} is already busy…`, "warn");
+            return;
+        }
         const localPath =
             state.localRepos.get(repo.fullName) ??
             deps.findLocalRepoPath(state.config.cloneDir, repo);
