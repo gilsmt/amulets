@@ -172,42 +172,58 @@ export interface CliDeps {
     launchTui: (opts: TuiLaunchOptions) => Promise<void>;
 }
 
-export const defaultCliDeps: CliDeps = {
-    loadConfig,
-    saveConfig,
-    resolveAuthSession,
-    loadStarCache,
-    saveStarCache,
-    fetchAllStarredRepos,
-    findLocalRepoPath,
-    scanLocalRepos,
-    cloneRepo,
-    deleteLocalRepo,
-    loadHistory,
-    recordHistory,
-    deleteKeychainToken,
-    authenticateAndSaveToken,
-    resolveClientId,
-    requestDeviceCode,
-    pollDeviceToken,
-    readSecretLine,
-    readStdin: () => Bun.stdin.text(),
-    get isStdinTTY() {
-        return Boolean(process.stdin.isTTY);
-    },
-    get isStdoutTTY() {
-        return Boolean(process.stdout.isTTY);
-    },
-    writeStdout: (text) => {
+class DefaultCliDeps implements CliDeps {
+    loadConfig = loadConfig;
+    saveConfig = saveConfig;
+    resolveAuthSession = resolveAuthSession;
+    loadStarCache = loadStarCache;
+    saveStarCache = saveStarCache;
+    fetchAllStarredRepos = fetchAllStarredRepos;
+    findLocalRepoPath = findLocalRepoPath;
+    scanLocalRepos = scanLocalRepos;
+    cloneRepo = cloneRepo;
+    deleteLocalRepo = deleteLocalRepo;
+    loadHistory = loadHistory;
+    recordHistory = recordHistory;
+    deleteKeychainToken = deleteKeychainToken;
+    authenticateAndSaveToken = authenticateAndSaveToken;
+    resolveClientId = resolveClientId;
+    requestDeviceCode = requestDeviceCode;
+    pollDeviceToken = pollDeviceToken;
+    readSecretLine = readSecretLine;
+    readStdin = () => Bun.stdin.text();
+    writeStdout = (text: string) => {
         process.stdout.write(text);
-    },
-    writeStderr: (text) => {
+    };
+    writeStderr = (text: string) => {
         process.stderr.write(text);
-    },
-    launchTui: async () => {
-        throw new Error("TUI launcher not configured.");
-    },
-};
+    };
+    launchTui: (opts: TuiLaunchOptions) => Promise<void>;
+
+    constructor(launchTui?: (opts: TuiLaunchOptions) => Promise<void>) {
+        this.launchTui =
+            launchTui ??
+            (async () => {
+                throw new Error("TUI launcher not configured.");
+            });
+    }
+
+    get isStdinTTY(): boolean {
+        return Boolean(process.stdin.isTTY);
+    }
+
+    get isStdoutTTY(): boolean {
+        return Boolean(process.stdout.isTTY);
+    }
+}
+
+const defaultCliDeps: CliDeps = new DefaultCliDeps();
+
+export function createCliDeps(
+    launchTui: (opts: TuiLaunchOptions) => Promise<void>,
+): CliDeps {
+    return new DefaultCliDeps(launchTui);
+}
 
 function writeJson(deps: CliDeps, payload: unknown): void {
     deps.writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
@@ -338,7 +354,6 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
     );
     const baseConfig = deps.loadConfig();
     const config: AppConfig = {
-        ...baseConfig,
         cloneDir: dirOverride ?? baseConfig.cloneDir,
         protocol: values.ssh
             ? "ssh"
@@ -346,6 +361,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
               ? "https"
               : baseConfig.protocol,
         shallow: values.shallow || baseConfig.shallow,
+        clientId: baseConfig.clientId,
     };
     const dryRun = values["dry-run"];
 
@@ -727,7 +743,24 @@ export async function runCli(
     if (values.history) {
         const entries = deps.loadHistory();
         if (values.json) {
-            writeJson(deps, entries);
+            const payload = [];
+            for (const entry of entries) {
+                payload.push(
+                    entry.path !== undefined
+                        ? {
+                              repo: entry.repo,
+                              action: entry.action,
+                              at: entry.at,
+                              path: entry.path,
+                          }
+                        : {
+                              repo: entry.repo,
+                              action: entry.action,
+                              at: entry.at,
+                          },
+                );
+            }
+            writeJson(deps, payload);
         } else if (entries.length > 0) {
             deps.writeStdout(`${entries.map(formatHistoryLine).join("\n")}\n`);
         } else if (deps.isStdoutTTY) {
@@ -824,10 +857,25 @@ export async function runCli(
             : filtered;
 
         if (values.json) {
-            const enriched = output.map((repo) => ({
-                ...repo,
-                localPath: localMap.get(repo.fullName) ?? null,
-            }));
+            const enriched = [];
+            for (const repo of output) {
+                enriched.push({
+                    fullName: repo.fullName,
+                    owner: repo.owner,
+                    name: repo.name,
+                    description: repo.description,
+                    language: repo.language,
+                    stars: repo.stars,
+                    isPrivate: repo.isPrivate,
+                    isFork: repo.isFork,
+                    isArchived: repo.isArchived,
+                    pushedAt: repo.pushedAt,
+                    starredAt: repo.starredAt,
+                    cloneUrl: repo.cloneUrl,
+                    sshUrl: repo.sshUrl,
+                    localPath: localMap.get(repo.fullName) ?? null,
+                });
+            }
             writeJson(deps, enriched);
         } else if (output.length > 0) {
             deps.writeStdout(`${output.map((r) => r.fullName).join("\n")}\n`);

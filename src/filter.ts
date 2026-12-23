@@ -13,9 +13,7 @@ let cachedIndex: IndexedRepo[] = [];
 function getSearchIndex(repos: readonly StarredRepo[]): IndexedRepo[] {
     if (cachedRepos !== repos || cachedIndex.length !== repos.length) {
         const next: IndexedRepo[] = [];
-        for (let i = 0; i < repos.length; i++) {
-            const repo = repos[i];
-            if (!repo) continue;
+        for (const repo of repos) {
             next.push({
                 fullName: repo.fullName.toLowerCase(),
                 name: repo.name.toLowerCase(),
@@ -39,8 +37,10 @@ export function filterRepos(
 ): number[] {
     const trimmed = query.trim().toLowerCase();
     if (trimmed.length === 0) {
-        const indices = new Array<number>(repos.length);
-        for (let i = 0; i < repos.length; i++) indices[i] = i;
+        const indices: number[] = [];
+        for (let i = 0; i < repos.length; i++) {
+            indices.push(i);
+        }
         return indices;
     }
 
@@ -48,10 +48,8 @@ export function filterRepos(
     const indexed = getSearchIndex(repos);
     const scored: Array<{ index: number; score: number }> = [];
 
-    for (let i = 0; i < indexed.length; i++) {
-        const repo = indexed[i];
-        if (!repo) continue;
-
+    let i = 0;
+    for (const repo of indexed) {
         let totalScore = 0;
         let matched = true;
 
@@ -81,8 +79,13 @@ export function filterRepos(
         if (matched) {
             scored.push({ index: i, score: totalScore });
         }
+        i++;
     }
 
     scored.sort((a, b) => b.score - a.score || a.index - b.index);
-    return scored.map((entry) => entry.index);
+    const result: number[] = [];
+    for (const entry of scored) {
+        result.push(entry.index);
+    }
+    return result;
 }

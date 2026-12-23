@@ -182,7 +182,13 @@ export function createUIActions(ctx: ActionsContext) {
         cancelSync();
         state.session = nextSession;
         const cached = deps.loadStarCache(nextSession.login);
-        state.repos = cached ? [...cached.repos] : [];
+        const nextRepos: StarredRepo[] = [];
+        if (cached) {
+            for (const repo of cached.repos) {
+                nextRepos.push(repo);
+            }
+        }
+        state.repos = nextRepos;
         state.localRepos = matchLocalRepos(
             deps.discoverLocalRepos(state.config.cloneDir),
             state.repos,
@@ -223,11 +229,17 @@ export function createUIActions(ctx: ActionsContext) {
                 signal: controller.signal,
                 onPage(pageRepos, loaded, total) {
                     if (isSyncStale()) return;
-                    streamed.push(...pageRepos);
+                    for (const repo of pageRepos) {
+                        streamed.push(repo);
+                    }
                     syncState.progress =
                         total > 0 ? `${loaded}/${total}` : `${loaded}`;
                     if (!hadReposAtStart) {
-                        state.repos = [...streamed];
+                        const snapshot: StarredRepo[] = [];
+                        for (const repo of streamed) {
+                            snapshot.push(repo);
+                        }
+                        state.repos = snapshot;
                         if (state.config.cloneDir !== coldScanDir) {
                             coldScanDir = state.config.cloneDir;
                             coldDiscovered =
@@ -339,7 +351,12 @@ export function createUIActions(ctx: ActionsContext) {
         try {
             const clonedPath = await deps.cloneRepo(
                 repo,
-                { ...state.config, cloneDir: cloneDirSnapshot },
+                {
+                    cloneDir: cloneDirSnapshot,
+                    protocol: state.config.protocol,
+                    shallow: state.config.shallow,
+                    clientId: state.config.clientId,
+                },
                 (line) => {
                     if (state.destroyed) return;
                     const now = Number(performance.now());
@@ -678,7 +695,12 @@ export function createUIActions(ctx: ActionsContext) {
             try {
                 const cloneDir = expandPath(trimmed);
                 updateConfig(
-                    { ...state.config, cloneDir },
+                    {
+                        cloneDir,
+                        protocol: state.config.protocol,
+                        shallow: state.config.shallow,
+                        clientId: state.config.clientId,
+                    },
                     `Clone directory set to ${formatShortPath(cloneDir)}`,
                 );
             } catch (err) {
@@ -694,7 +716,12 @@ export function createUIActions(ctx: ActionsContext) {
     function toggleProtocol(): void {
         const protocol = state.config.protocol === "https" ? "ssh" : "https";
         updateConfig(
-            { ...state.config, protocol },
+            {
+                cloneDir: state.config.cloneDir,
+                protocol,
+                shallow: state.config.shallow,
+                clientId: state.config.clientId,
+            },
             `Clone protocol switched to ${protocol}.`,
         );
         ctx.render();

@@ -65,14 +65,23 @@ export function createUIState(
     repos: StarredRepo[],
     localRepos: Map<string, string>,
 ): UIState {
+    const ownedRepos: StarredRepo[] = [];
+    for (const repo of repos) {
+        ownedRepos.push(repo);
+    }
     return {
-        config: { ...config },
+        config: {
+            cloneDir: config.cloneDir,
+            protocol: config.protocol,
+            shallow: config.shallow,
+            clientId: config.clientId,
+        },
         session,
-        repos: [...repos],
+        repos: ownedRepos,
         localRepos,
         busyRepos: new Set(),
         query: "",
-        filteredIndices: filterRepos(repos, ""),
+        filteredIndices: filterRepos(ownedRepos, ""),
         selectedIdx: 0,
         scrollOffset: 0,
         mode: { kind: "browse" },

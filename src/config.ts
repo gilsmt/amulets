@@ -58,15 +58,8 @@ export function formatShortPath(absPath: string): string {
     return absPath;
 }
 
-export function writeJsonAtomic(
-    filePath: string,
-    payload: unknown,
-    pretty = false,
-): void {
+export function writeTextAtomic(filePath: string, serialized: string): void {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-    const serialized = pretty
-        ? `${JSON.stringify(payload, null, 2)}\n`
-        : JSON.stringify(payload);
     const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
     writeFileSync(tmpPath, serialized, {
         encoding: "utf8",
@@ -90,6 +83,7 @@ export function loadConfig(): AppConfig {
         cloneDir: resolve(join(homedir(), "Downloads")),
         protocol: "https",
         shallow: false,
+        clientId: undefined,
     };
 
     try {
@@ -98,18 +92,18 @@ export function loadConfig(): AppConfig {
         );
         if (typeof parsed !== "object" || parsed === null) return fallback;
         const raw = parsed as Record<string, unknown>;
+        const rawCloneDir = raw.cloneDir;
+        const rawClientId = raw.clientId;
         return {
             cloneDir:
-                typeof raw.cloneDir === "string" &&
-                raw.cloneDir.trim().length > 0
-                    ? expandPath(raw.cloneDir)
+                typeof rawCloneDir === "string" && rawCloneDir.trim().length > 0
+                    ? expandPath(rawCloneDir)
                     : fallback.cloneDir,
             protocol: raw.protocol === "ssh" ? "ssh" : "https",
             shallow: raw.shallow === true,
             clientId:
-                typeof raw.clientId === "string" &&
-                raw.clientId.trim().length > 0
-                    ? raw.clientId.trim()
+                typeof rawClientId === "string" && rawClientId.trim().length > 0
+                    ? rawClientId.trim()
                     : undefined,
         };
     } catch {
@@ -118,11 +112,15 @@ export function loadConfig(): AppConfig {
 }
 
 export function saveConfig(config: AppConfig): void {
-    const payload: AppConfig = {
-        cloneDir: expandPath(config.cloneDir),
-        protocol: config.protocol,
-        shallow: config.shallow,
-        ...(config.clientId ? { clientId: config.clientId } : {}),
-    };
-    writeJsonAtomic(getConfigPath(), payload, true);
+    const serialized = `${JSON.stringify(
+        {
+            cloneDir: expandPath(config.cloneDir),
+            protocol: config.protocol,
+            shallow: config.shallow,
+            ...(config.clientId ? { clientId: config.clientId } : {}),
+        },
+        null,
+        2,
+    )}\n`;
+    writeTextAtomic(getConfigPath(), serialized);
 }

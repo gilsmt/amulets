@@ -9,6 +9,8 @@ import {
     renameSync,
     rmdirSync,
     statSync,
+    type Dirent,
+    type Stats,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -153,7 +155,7 @@ function resolveGitConfigPath(
     realBase: string,
 ): string | null {
     const dotGit = join(dirPath, ".git");
-    let stat;
+    let stat: Stats;
     try {
         stat = lstatSync(dotGit);
     } catch {
@@ -215,7 +217,7 @@ function readGitHubRemoteSlug(
         if (!lstatSync(configPath).isFile()) return null;
         const realConfig = realpathSync(configPath);
         assertContainedPath(realBase, realConfig);
-        content = readFileSync(realConfig, "utf8");
+        content = String(readFileSync(realConfig, "utf8"));
     } catch {
         return null;
     }
@@ -293,7 +295,7 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         return discovered;
     }
 
-    let topEntries;
+    let topEntries: Dirent[];
     try {
         topEntries = readdirSync(realBase, { withFileTypes: true });
     } catch {
@@ -301,15 +303,16 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
     }
 
     for (const entry of topEntries) {
+        const entryName = String(entry.name);
         if (
             (!entry.isDirectory() && !entry.isSymbolicLink()) ||
-            entry.name === ".git" ||
-            CLONE_STAGING_RE.test(entry.name) ||
-            entry.name.endsWith(".app")
+            entryName === ".git" ||
+            CLONE_STAGING_RE.test(entryName) ||
+            entryName.endsWith(".app")
         ) {
             continue;
         }
-        const entryPath = join(base, entry.name);
+        const entryPath = join(base, entryName);
         const realEntry = isContainedRealDir(realBase, entryPath);
         if (!realEntry) continue;
 
@@ -321,7 +324,7 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
             continue;
         }
 
-        let childEntries;
+        let childEntries: Dirent[];
         try {
             childEntries = readdirSync(realEntry, { withFileTypes: true });
         } catch {
@@ -329,18 +332,19 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         }
 
         for (const child of childEntries) {
+            const childName = String(child.name);
             if (
                 (!child.isDirectory() && !child.isSymbolicLink()) ||
-                CLONE_STAGING_RE.test(child.name)
+                CLONE_STAGING_RE.test(childName)
             ) {
                 continue;
             }
-            const childPath = join(entryPath, child.name);
+            const childPath = join(entryPath, childName);
             const realChild = isContainedRealDir(realBase, childPath);
             if (!realChild || !isGitRepository(realChild, realBase)) continue;
 
             const remoteSlug = readGitHubRemoteSlug(realChild, realBase);
-            const pathSlug = `${entry.name}/${child.name}`.toLowerCase();
+            const pathSlug = `${entryName}/${childName}`.toLowerCase();
             const slug = remoteSlug ?? pathSlug;
             const isCanonical = slug === pathSlug;
 
@@ -562,7 +566,7 @@ export async function deleteLocalRepo(
     }
 
     // Use lstatSync so symlinks are detected without following them.
-    let stat;
+    let stat: Stats;
     try {
         stat = lstatSync(resolvedTarget);
     } catch {

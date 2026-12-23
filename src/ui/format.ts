@@ -13,14 +13,14 @@ interface MeasuredText {
 
 function measureAndTruncate(str: string, maxWidth: number): MeasuredText {
     if (maxWidth <= 0) return { text: "", width: 0 };
-    const fullWidth = Bun.stringWidth(str);
+    const fullWidth = Bun.stringWidth(str) | 0;
     if (fullWidth <= maxWidth) return { text: str, width: fullWidth };
     if (maxWidth === 1) return { text: "…", width: 1 };
 
     let out = "";
     let width = 0;
     for (const ch of str) {
-        const chWidth = Bun.stringWidth(ch);
+        const chWidth = Bun.stringWidth(ch) | 0;
         if (width + chWidth > maxWidth - 1) break;
         out += ch;
         width += chWidth;
@@ -73,7 +73,7 @@ export function formatHeader(
 
     const leftText = ` amulets · ${userPart}`;
     const rightText = ` ${countPart} ★ · ${localPart} · ${dirPart}${syncPart} `;
-    const leftWidth = Bun.stringWidth(leftText);
+    const leftWidth = Bun.stringWidth(leftText) | 0;
     const availableRight = Math.max(0, safeWidth - leftWidth);
     const rightMeasured = measureAndTruncate(rightText, availableRight);
     const spacer =
@@ -288,7 +288,10 @@ export function formatPromptBar(
 
     const queryPrefix = state.query.length > 0 ? ` /${state.query} ` : "";
     const prefix = queryPrefix ? t`${fg(theme.accent)(queryPrefix)}` : "";
-    const remaining = Math.max(10, safeWidth - Bun.stringWidth(queryPrefix));
+    const remaining = Math.max(
+        10,
+        safeWidth - (Bun.stringWidth(queryPrefix) | 0),
+    );
 
     if (state.status) {
         const text = truncate(` ${state.status.text}`, remaining);
@@ -318,7 +321,7 @@ export function formatPromptBar(
         const actions = `  [e] ${editorLabel}  [o] github  [↵] delete`;
         const maxPrefix = Math.max(
             10,
-            remaining - Bun.stringWidth(actions) - 1,
+            remaining - (Bun.stringWidth(actions) | 0) - 1,
         );
         const pathLabel = truncate(
             ` ● ${formatShortPath(localPath)}`,
@@ -345,7 +348,7 @@ export function formatPromptBar(
     const githubHint = "  [o] github";
     const cloneHint = truncate(
         ` [↵] clone → ${formatShortPath(target)}`,
-        Math.max(10, remaining - Bun.stringWidth(githubHint) - 1),
+        Math.max(10, remaining - (Bun.stringWidth(githubHint) | 0) - 1),
     );
     return {
         showInput: false,

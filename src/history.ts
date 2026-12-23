@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { formatShortPath, getHistoryPath, writeJsonAtomic } from "./config.ts";
+import { formatShortPath, getHistoryPath, writeTextAtomic } from "./config.ts";
 import type { HistoryAction, HistoryEntry } from "./types.ts";
 
 export const MAX_HISTORY_ENTRIES = 100;
@@ -10,11 +10,6 @@ const VALID_ACTIONS = new Set<HistoryAction>([
     "browser",
     "deleted",
 ]);
-
-interface HistoryFile {
-    readonly version: 1;
-    readonly entries: HistoryEntry[];
-}
 
 function parseHistoryEntry(item: unknown): HistoryEntry | null {
     if (typeof item !== "object" || item === null) return null;
@@ -68,14 +63,35 @@ export function recordHistory(entry: {
     const normalized: HistoryEntry = {
         repo: entry.repo,
         action: entry.action,
-        at: entry.at ?? new Date().toISOString(),
+        at: entry.at ?? String(new Date().toISOString()),
         ...(entry.path ? { path: entry.path } : {}),
     };
     const key = entry.repo.toLowerCase();
-    const existing = loadHistory().filter((e) => e.repo.toLowerCase() !== key);
-    const next = [normalized, ...existing].slice(0, MAX_HISTORY_ENTRIES);
-    const payload: HistoryFile = { version: 1, entries: next };
-    writeJsonAtomic(getHistoryPath(), payload, true);
+    const existing = loadHistory();
+    const next: HistoryEntry[] = [normalized];
+    for (const item of existing) {
+        if (next.length >= MAX_HISTORY_ENTRIES) break;
+        if (item.repo.toLowerCase() !== key) {
+            next.push(item);
+        }
+    }
+    const serializedEntries = [];
+    for (const item of next) {
+        serializedEntries.push(
+            item.path !== undefined
+                ? {
+                      repo: item.repo,
+                      action: item.action,
+                      at: item.at,
+                      path: item.path,
+                  }
+                : { repo: item.repo, action: item.action, at: item.at },
+        );
+    }
+    writeTextAtomic(
+        getHistoryPath(),
+        `${JSON.stringify({ version: 1, entries: serializedEntries }, null, 2)}\n`,
+    );
     return next;
 }
 

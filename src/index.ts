@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { defaultCliDeps, runCli, type TuiLaunchOptions } from "./cli.ts";
+import { createCliDeps, runCli, type TuiLaunchOptions } from "./cli.ts";
 
 async function launchTui(opts: TuiLaunchOptions): Promise<void> {
     const [{ createCliRenderer }, { mountAmuletsUI }] = await Promise.all([
@@ -14,7 +14,10 @@ async function launchTui(opts: TuiLaunchOptions): Promise<void> {
 
     try {
         mountAmuletsUI(renderer, {
-            ...opts,
+            config: opts.config,
+            initialSession: opts.initialSession,
+            initialRepos: opts.initialRepos,
+            refreshOnStart: opts.refreshOnStart,
             onExit: () => {
                 renderer.destroy();
             },
@@ -25,7 +28,7 @@ async function launchTui(opts: TuiLaunchOptions): Promise<void> {
     }
 }
 
-runCli(process.argv.slice(2), { ...defaultCliDeps, launchTui })
+runCli(process.argv.slice(2), createCliDeps(launchTui))
     .then((code) => {
         if (code !== 0) process.exit(code);
     })

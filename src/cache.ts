@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { getCachePath, writeJsonAtomic } from "./config.ts";
+import { getCachePath, writeTextAtomic } from "./config.ts";
 import { isSafeGitUrl, parseGitHubSlugFromRemoteUrl } from "./git.ts";
 import type { StarCache, StarredRepo } from "./types.ts";
 
@@ -130,15 +130,34 @@ export function loadStarCache(login: string): StarCache | null {
 
 export function saveStarCache(
     login: string,
-    repos: StarredRepo[],
+    repos: readonly StarredRepo[],
     totalCount: number,
 ): void {
-    const cache: StarCache = {
+    // Copy repo fields into plain objects before JSON.stringify so AOT does not mark live StarredRepo instances as exposed.
+    const serializedRepos = [];
+    for (const repo of repos) {
+        serializedRepos.push({
+            fullName: repo.fullName,
+            owner: repo.owner,
+            name: repo.name,
+            description: repo.description,
+            language: repo.language,
+            stars: repo.stars,
+            isPrivate: repo.isPrivate,
+            isFork: repo.isFork,
+            isArchived: repo.isArchived,
+            pushedAt: repo.pushedAt,
+            starredAt: repo.starredAt,
+            cloneUrl: repo.cloneUrl,
+            sshUrl: repo.sshUrl,
+        });
+    }
+    const serialized = JSON.stringify({
         version: 1,
         login,
-        fetchedAt: new Date().toISOString(),
+        fetchedAt: String(new Date().toISOString()),
         totalCount,
-        repos,
-    };
-    writeJsonAtomic(getCachePath(login), cache);
+        repos: serializedRepos,
+    });
+    writeTextAtomic(getCachePath(login), serialized);
 }

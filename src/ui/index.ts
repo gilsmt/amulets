@@ -66,11 +66,23 @@ function emptyRowCache(): RowCache {
     };
 }
 
+function resetRowCache(cache: RowCache): void {
+    cache.repo = null;
+    cache.isSelected = false;
+    cache.isCloned = false;
+    cache.isBusy = false;
+    cache.width = 0;
+    cache.themeGeneration = -1;
+    cache.isEmpty = false;
+}
+
 export function mountAmuletsUI(
     renderer: CliRenderer,
     options: AmuletsUIOptions,
 ) {
-    const deps: AmuletsDeps = { ...defaultDeps, ...options.deps };
+    const deps: AmuletsDeps = options.deps
+        ? { ...defaultDeps, ...options.deps }
+        : defaultDeps;
     const primaryEditor = deps.detectEditor();
     const editorLabel = primaryEditor ? primaryEditor.label : "editor";
 
@@ -188,7 +200,11 @@ export function mountAmuletsUI(
     const rowCache: RowCache[] = [];
 
     function getListHeight(): number {
-        return Math.max(1, renderer.height - 3);
+        return Math.max(1, Number(renderer.height) - 3);
+    }
+
+    function getRendererWidth(): number {
+        return Number(renderer.width);
     }
 
     function ensureRowPool(height: number): void {
@@ -238,8 +254,11 @@ export function mountAmuletsUI(
         promptInput.cursorColor = theme.accent;
 
         for (let i = 0; i < rowPool.length; i++) {
-            rowPool[i]!.fg = theme.text;
-            rowCache[i] = emptyRowCache();
+            const row = rowPool[i];
+            const cache = rowCache[i];
+            if (!row || !cache) continue;
+            row.fg = theme.text;
+            resetRowCache(cache);
         }
         render();
     }
@@ -247,7 +266,7 @@ export function mountAmuletsUI(
     function renderPromptBar(): void {
         const formatted = formatPromptBar(
             state,
-            renderer.width,
+            getRendererWidth(),
             editorLabel,
             theme,
         );
@@ -262,17 +281,18 @@ export function mountAmuletsUI(
     }
 
     function renderList(listHeight: number): void {
-        const width = Math.max(20, renderer.width);
+        const width = Math.max(20, getRendererWidth());
         ensureRowPool(listHeight);
 
         const staticLines = formatStaticView(state, theme);
         if (staticLines) {
             for (let i = 0; i < listHeight; i++) {
                 const row = rowPool[i];
-                if (!row) continue;
+                const cache = rowCache[i];
+                if (!row || !cache) continue;
                 row.bg = theme.rowBg;
                 row.content = staticLines[i] ?? "";
-                rowCache[i] = emptyRowCache();
+                resetRowCache(cache);
             }
             return;
         }
@@ -336,16 +356,12 @@ export function mountAmuletsUI(
     function render(): void {
         if (state.destroyed) return;
         const listHeight = getListHeight();
+        const width = getRendererWidth();
         clampSelection(state, listHeight);
-        header.content = formatHeader(state, renderer.width, theme);
+        header.content = formatHeader(state, width, theme);
         renderList(listHeight);
         renderPromptBar();
-        footer.content = formatFooter(
-            state,
-            renderer.width,
-            editorLabel,
-            theme,
-        );
+        footer.content = formatFooter(state, width, editorLabel, theme);
     }
 
     function setMode(next: UIMode): void {
