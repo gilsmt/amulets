@@ -1,6 +1,13 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { AppConfig } from "./types.ts";
 
 function xdgDir(
@@ -8,7 +15,9 @@ function xdgDir(
     fallbackDir: string,
 ): string {
     const xdg = process.env[envVar]?.trim();
-    return xdg ? join(xdg, "amulets") : join(homedir(), fallbackDir, "amulets");
+    return xdg && isAbsolute(xdg)
+        ? join(xdg, "amulets")
+        : join(homedir(), fallbackDir, "amulets");
 }
 
 function getConfigPath(): string {
@@ -58,9 +67,22 @@ export function writeJsonAtomic(
     const serialized = pretty
         ? `${JSON.stringify(payload, null, 2)}\n`
         : JSON.stringify(payload);
-    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
-    renameSync(tmpPath, filePath);
+    const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    writeFileSync(tmpPath, serialized, {
+        encoding: "utf8",
+        mode: 0o600,
+        flag: "wx",
+    });
+    try {
+        renameSync(tmpPath, filePath);
+    } catch (err) {
+        try {
+            rmSync(tmpPath, { force: true });
+        } catch {
+            // Best-effort cleanup of temp file.
+        }
+        throw err;
+    }
 }
 
 export function loadConfig(): AppConfig {

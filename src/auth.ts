@@ -13,10 +13,10 @@ const OAUTH_HEADERS = {
     "Content-Type": "application/x-www-form-urlencoded",
 } as const;
 
-export function readEnvToken(): string | null {
-    return (
-        process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || null
-    );
+export function readEnvToken(
+    env: NodeJS.ProcessEnv = process.env,
+): string | null {
+    return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || null;
 }
 
 export async function readGhToken(): Promise<string | null> {
@@ -159,10 +159,20 @@ export async function requestDeviceCode(
         );
     }
 
+    let parsedUri: URL;
+    try {
+        parsedUri = new URL(data.verification_uri);
+    } catch {
+        throw new Error("Invalid verification URL from GitHub");
+    }
+    if (parsedUri.protocol !== "https:") {
+        throw new Error("Refusing non-HTTPS verification URL from GitHub");
+    }
+
     return {
         deviceCode: data.device_code,
         userCode: data.user_code,
-        verificationUri: data.verification_uri,
+        verificationUri: parsedUri.toString(),
         expiresIn: data.expires_in ?? 900,
         interval: data.interval ?? 5,
     };
@@ -212,8 +222,9 @@ export async function pollDeviceToken(
                 break;
             case "slow_down":
                 intervalMs =
-                    typeof body.interval === "number"
-                        ? body.interval * 1000
+                    typeof body.interval === "number" &&
+                    Number.isFinite(body.interval)
+                        ? Math.max(body.interval, 5) * 1000
                         : intervalMs + 5000;
                 break;
             case "expired_token":

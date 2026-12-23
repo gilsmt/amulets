@@ -438,7 +438,6 @@ describe("star cache", () => {
     });
 
     test("fetchAllStarredRepos deduplicates repos shifted across pages", async () => {
-        const origFetch = globalThis.fetch;
         let call = 0;
         const makeNode = (name: string) => ({
             starredAt: "2026-01-01T00:00:00Z",
@@ -457,7 +456,7 @@ describe("star cache", () => {
                 primaryLanguage: null,
             },
         });
-        globalThis.fetch = (async () => {
+        const mockFetch = async () => {
             call++;
             const page =
                 call === 1
@@ -480,24 +479,21 @@ describe("star cache", () => {
                     headers: { "Content-Type": "application/json" },
                 },
             );
-        }) as unknown as typeof fetch;
+        };
 
         const streamed: string[] = [];
-        try {
-            const result = await fetchAllStarredRepos({
-                token: "test-token",
-                onPage(pageRepos) {
-                    streamed.push(...pageRepos.map((r) => r.fullName));
-                },
-            });
-            expect(result.repos.map((r) => r.fullName)).toEqual([
-                "acme/alpha",
-                "acme/Beta",
-                "acme/gamma",
-            ]);
-            expect(streamed).toEqual(["acme/alpha", "acme/Beta", "acme/gamma"]);
-        } finally {
-            globalThis.fetch = origFetch;
-        }
+        const result = await fetchAllStarredRepos({
+            token: "test-token",
+            fetch: mockFetch,
+            onPage(pageRepos) {
+                streamed.push(...pageRepos.map((r) => r.fullName));
+            },
+        });
+        expect(result.repos.map((r) => r.fullName)).toEqual([
+            "acme/alpha",
+            "acme/Beta",
+            "acme/gamma",
+        ]);
+        expect(streamed).toEqual(["acme/alpha", "acme/Beta", "acme/gamma"]);
     });
 });

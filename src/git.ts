@@ -37,7 +37,19 @@ export function hasControlOrWhitespace(str: string): boolean {
 
 export function isSafeGitUrl(url: string): boolean {
     if (url.length === 0 || hasControlOrWhitespace(url)) return false;
-    if (url.startsWith("https://")) return url.length > "https://".length;
+    if (url.startsWith("https://")) {
+        try {
+            const parsed = new URL(url);
+            return (
+                parsed.protocol === "https:" &&
+                parsed.hostname.length > 0 &&
+                parsed.username.length === 0 &&
+                parsed.password.length === 0
+            );
+        } catch {
+            return false;
+        }
+    }
     if (url.startsWith("git@")) {
         return !url.startsWith("git@-") && url.includes(":");
     }
@@ -109,7 +121,27 @@ export function parseGitHubSlugFromRemoteUrl(rawUrl: string): string | null {
     return `${owner}/${name}`.toLowerCase();
 }
 
-function resolveGitConfigPath(dirPath: string): string | null {
+function pathExistsNoFollow(targetPath: string): boolean {
+    try {
+        lstatSync(targetPath);
+        return true;
+    } catch (err) {
+        if (
+            err &&
+            typeof err === "object" &&
+            "code" in err &&
+            err.code === "ENOENT"
+        ) {
+            return false;
+        }
+        return true;
+    }
+}
+
+function resolveGitConfigPath(
+    dirPath: string,
+    realBase: string,
+): string | null {
     const dotGit = join(dirPath, ".git");
     let stat;
     try {
@@ -126,18 +158,30 @@ function resolveGitConfigPath(dirPath: string): string | null {
             const match = firstLine?.match(/^gitdir:\s*(.+)$/i);
             if (!match?.[1]) return null;
             const gitDir = resolve(dirPath, match[1].trim());
-            if (!statSync(gitDir).isDirectory()) return null;
-            const commonDirFile = join(gitDir, "commondir");
-            if (existsSync(commonDirFile)) {
-                const rel = readFileSync(commonDirFile, "utf8").trim();
-                if (rel) {
-                    const commonDir = resolve(gitDir, rel);
-                    if (statSync(commonDir).isDirectory()) {
-                        return join(commonDir, "config");
+            const realGitDir = isContainedRealDir(realBase, gitDir);
+            if (!realGitDir || !statSync(realGitDir).isDirectory()) return null;
+            const commonDirFile = join(realGitDir, "commondir");
+            try {
+                if (lstatSync(commonDirFile).isFile()) {
+                    const rel = readFileSync(commonDirFile, "utf8").trim();
+                    if (rel) {
+                        const commonDir = resolve(realGitDir, rel);
+                        const realCommonDir = isContainedRealDir(
+                            realBase,
+                            commonDir,
+                        );
+                        if (
+                            realCommonDir &&
+                            statSync(realCommonDir).isDirectory()
+                        ) {
+                            return join(realCommonDir, "config");
+                        }
                     }
                 }
+            } catch {
+                // No commondir file or unreadable; fall back to gitDir/config.
             }
-            return join(gitDir, "config");
+            return join(realGitDir, "config");
         } catch {
             return null;
         }
@@ -145,17 +189,23 @@ function resolveGitConfigPath(dirPath: string): string | null {
     return null;
 }
 
-function isGitRepository(dirPath: string): boolean {
-    return resolveGitConfigPath(dirPath) !== null;
+function isGitRepository(dirPath: string, realBase: string): boolean {
+    return resolveGitConfigPath(dirPath, realBase) !== null;
 }
 
-function readGitHubRemoteSlug(dirPath: string): string | null {
-    const configPath = resolveGitConfigPath(dirPath);
-    if (!configPath || !existsSync(configPath)) return null;
+function readGitHubRemoteSlug(
+    dirPath: string,
+    realBase: string,
+): string | null {
+    const configPath = resolveGitConfigPath(dirPath, realBase);
+    if (!configPath) return null;
 
     let content: string;
     try {
-        content = readFileSync(configPath, "utf8");
+        if (!lstatSync(configPath).isFile()) return null;
+        const realConfig = realpathSync(configPath);
+        assertContainedPath(realBase, realConfig);
+        content = readFileSync(realConfig, "utf8");
     } catch {
         return null;
     }
@@ -253,8 +303,8 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
         const realEntry = isContainedRealDir(realBase, entryPath);
         if (!realEntry) continue;
 
-        if (isGitRepository(realEntry)) {
-            const slug = readGitHubRemoteSlug(realEntry);
+        if (isGitRepository(realEntry, realBase)) {
+            const slug = readGitHubRemoteSlug(realEntry, realBase);
             if (slug && !canonicalSlugs.has(slug) && !discovered.has(slug)) {
                 discovered.set(slug, entryPath);
             }
@@ -277,9 +327,9 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
             }
             const childPath = join(entryPath, child.name);
             const realChild = isContainedRealDir(realBase, childPath);
-            if (!realChild || !isGitRepository(realChild)) continue;
+            if (!realChild || !isGitRepository(realChild, realBase)) continue;
 
-            const remoteSlug = readGitHubRemoteSlug(realChild);
+            const remoteSlug = readGitHubRemoteSlug(realChild, realBase);
             const pathSlug = `${entry.name}/${child.name}`.toLowerCase();
             const slug = remoteSlug ?? pathSlug;
             const isCanonical = slug === pathSlug;
@@ -329,8 +379,8 @@ export function findLocalRepoPath(
         try {
             const realBase = realpathSync(expandPath(cloneDir));
             const realTarget = isContainedRealDir(realBase, target);
-            if (realTarget && isGitRepository(realTarget)) {
-                const remoteSlug = readGitHubRemoteSlug(realTarget);
+            if (realTarget && isGitRepository(realTarget, realBase)) {
+                const remoteSlug = readGitHubRemoteSlug(realTarget, realBase);
                 const expectedSlug = `${repo.owner}/${repo.name}`.toLowerCase();
                 if (!remoteSlug || remoteSlug === expectedSlug) {
                     return target;
@@ -356,7 +406,7 @@ export async function cloneRepo(
     }
     const base = expandPath(config.cloneDir);
     const target = getRepoTargetPath(base, repo.owner, repo.name);
-    if (existsSync(target)) {
+    if (pathExistsNoFollow(target)) {
         throw new Error(`Directory already exists: ${target}`);
     }
 
@@ -461,7 +511,7 @@ export async function cloneRepo(
                 lastErrorLine || `git clone failed with exit code ${exitCode}`,
             );
         }
-        if (existsSync(target)) {
+        if (pathExistsNoFollow(target)) {
             throw new Error(`Directory already exists: ${target}`);
         }
         renameSync(stagingPath, target);
@@ -520,7 +570,7 @@ export async function deleteLocalRepo(
     } else {
         const realTarget = realpathSync(resolvedTarget);
         assertContainedPath(realBase, realTarget);
-        if (!isGitRepository(realTarget)) {
+        if (!isGitRepository(realTarget, realBase)) {
             throw new Error(
                 `Refusing to delete non-git directory: ${realTarget}`,
             );

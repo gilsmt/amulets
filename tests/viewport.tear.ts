@@ -8,11 +8,9 @@ import {
 } from "@anomaly/tear/mbt";
 import {
     createTestRenderer,
+    ManualClock,
     type TestRendererSetup,
 } from "@opentui/core/testing";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { StarredRepo } from "../src/types.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
 
@@ -37,9 +35,8 @@ function makeRepos(count: number, starBump = 0): StarredRepo[] {
 
 interface ViewportApp {
     setup: TestRendererSetup;
+    clock: ManualClock;
     ui: ReturnType<typeof mountAmuletsUI>;
-    cacheDir: string;
-    prevCacheHome: string | undefined;
     width: number;
     height: number;
     syncRevision: number;
@@ -80,36 +77,32 @@ interface Snap {
     frameLineCount: number;
 }
 
-const flushMicrotasks = async () => {
-    for (let i = 0; i < 4; i++) await Promise.resolve();
-};
+const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 const viewportHost = host<ViewportApp, Act, null, Snap>({
     async open() {
-        const cacheDir = mkdtempSync(join(tmpdir(), "amulets-tear-vp-"));
-        const prevCacheHome = process.env.XDG_CACHE_HOME;
-        process.env.XDG_CACHE_HOME = cacheDir;
-
         const width = 80;
         const height = 12;
+        const clock = new ManualClock();
         const setup = await createTestRenderer({
             width,
             height,
             exitOnCtrlC: false,
+            clock,
         });
 
-        const app: ViewportApp = {
+        const base = {
             setup,
-            ui: undefined as unknown as ReturnType<typeof mountAmuletsUI>,
-            cacheDir,
-            prevCacheHome,
+            clock,
             width,
             height,
             syncRevision: 0,
-            pendingSync: null,
+            pendingSync: null as
+                | ((res: { repos: StarredRepo[]; totalCount: number }) => void)
+                | null,
         };
 
-        app.ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountAmuletsUI(setup.renderer, {
             config: {
                 cloneDir: "/tmp/amulets-tear-vp-dir",
                 protocol: "https",
@@ -151,10 +144,12 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 recordHistory: () => [],
                 fetchStars: () =>
                     new Promise((resolve) => {
-                        app.pendingSync = resolve;
+                        base.pendingSync = resolve;
                     }),
             },
         });
+
+        const app: ViewportApp = Object.assign(base, { ui });
 
         await setup.renderOnce();
         return app;
@@ -199,6 +194,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 break;
             case "escape":
                 app.setup.mockInput.pressEscape();
+                app.clock.advance(60);
                 break;
             case "resize":
                 app.width = a.width;
@@ -219,12 +215,12 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 break;
             }
         }
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         return null;
     },
     async observe(app): Promise<Snap> {
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         const st = app.ui.getState();
         const listHeight = Math.max(1, app.height - 3);
@@ -250,12 +246,6 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
     },
     async close(app) {
         await app.setup.dispose();
-        if (app.prevCacheHome === undefined) {
-            delete process.env.XDG_CACHE_HOME;
-        } else {
-            process.env.XDG_CACHE_HOME = app.prevCacheHome;
-        }
-        rmSync(app.cacheDir, { recursive: true, force: true });
     },
 });
 

@@ -8,11 +8,9 @@ import {
 } from "@anomaly/tear/mbt";
 import {
     createTestRenderer,
+    ManualClock,
     type TestRendererSetup,
 } from "@opentui/core/testing";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { DeviceCode, StarredRepo } from "../src/types.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
 
@@ -58,9 +56,8 @@ interface PendingOp<T> {
 
 interface AuthApp {
     setup: TestRendererSetup;
+    clock: ManualClock;
     ui: ReturnType<typeof mountAmuletsUI>;
-    cacheDir: string;
-    prevCacheHome: string | undefined;
     keychainToken: string | null;
     lastDeleteFailed: boolean;
     pendingGhReads: PendingOp<string | null>[];
@@ -113,9 +110,7 @@ interface State {
 
 const PAT_SECRET = "ghp_tear_auth_secret";
 
-const flushMicrotasks = async () => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-};
+const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function trackAbort<T>(op: PendingOp<T>, signal?: AbortSignal): void {
     if (signal?.aborted) {
@@ -135,34 +130,33 @@ function trackAbort<T>(op: PendingOp<T>, signal?: AbortSignal): void {
 
 const authHost = host<AuthApp, Act, null, Snap>({
     async open() {
-        const cacheDir = mkdtempSync(join(tmpdir(), "amulets-tear-auth-"));
-        const prevCacheHome = process.env.XDG_CACHE_HOME;
-        process.env.XDG_CACHE_HOME = cacheDir;
-
+        const clock = new ManualClock();
         const setup = await createTestRenderer({
             width: 80,
             height: 14,
             exitOnCtrlC: false,
+            clock,
         });
 
-        const app: AuthApp = {
+        const base = {
             setup,
-            ui: undefined as unknown as ReturnType<typeof mountAmuletsUI>,
-            cacheDir,
-            prevCacheHome,
-            keychainToken: "tok-init",
+            clock,
+            keychainToken: "tok-init" as string | null,
             lastDeleteFailed: false,
-            pendingGhReads: [],
-            pendingDeviceCodes: [],
-            pendingPollTokens: [],
-            pendingLoginChecks: [],
-            pendingKeychainSaves: [],
-            pendingKeychainDeletes: [],
-            pendingSyncs: [],
+            pendingGhReads: [] as PendingOp<string | null>[],
+            pendingDeviceCodes: [] as PendingOp<DeviceCode>[],
+            pendingPollTokens: [] as PendingOp<string>[],
+            pendingLoginChecks: [] as PendingOp<string>[],
+            pendingKeychainSaves: [] as PendingOp<void>[],
+            pendingKeychainDeletes: [] as PendingOp<boolean>[],
+            pendingSyncs: [] as PendingOp<{
+                repos: StarredRepo[];
+                totalCount: number;
+            }>[],
             tokenCounter: 1,
         };
 
-        app.ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountAmuletsUI(setup.renderer, {
             config: {
                 cloneDir: "/tmp/amulets-tear-auth-dir",
                 protocol: "https",
@@ -195,7 +189,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         aborted: false,
                         meta: "gh",
                     };
-                    app.pendingGhReads.push(op);
+                    base.pendingGhReads.push(op);
                     return op.deferred.promise;
                 },
                 requestDeviceCode: (_clientId, signal) => {
@@ -205,17 +199,17 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         meta: "device-code",
                     };
                     trackAbort(op, signal);
-                    app.pendingDeviceCodes.push(op);
+                    base.pendingDeviceCodes.push(op);
                     return op.deferred.promise;
                 },
                 pollDeviceToken: (_clientId, _device, signal) => {
                     const op: PendingOp<string> = {
                         deferred: deferred(),
                         aborted: false,
-                        meta: `tok-dev-${app.tokenCounter++}`,
+                        meta: `tok-dev-${base.tokenCounter++}`,
                     };
                     trackAbort(op, signal);
-                    app.pendingPollTokens.push(op);
+                    base.pendingPollTokens.push(op);
                     return op.deferred.promise;
                 },
                 fetchViewerLogin: (token, signal) => {
@@ -225,7 +219,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         meta: token,
                     };
                     trackAbort(op, signal);
-                    app.pendingLoginChecks.push(op);
+                    base.pendingLoginChecks.push(op);
                     return op.deferred.promise;
                 },
                 authenticateAndSaveToken: async (rawToken, signal) => {
@@ -236,7 +230,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         meta: token,
                     };
                     trackAbort(loginOp, signal);
-                    app.pendingLoginChecks.push(loginOp);
+                    base.pendingLoginChecks.push(loginOp);
                     const login = await loginOp.deferred.promise;
                     if (signal?.aborted) {
                         throw new Error("Authentication cancelled");
@@ -246,9 +240,9 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         aborted: false,
                         meta: token,
                     };
-                    app.pendingKeychainSaves.push(saveOp);
+                    base.pendingKeychainSaves.push(saveOp);
                     await saveOp.deferred.promise;
-                    app.keychainToken = token;
+                    base.keychainToken = token;
                     return { token, login, source: "keychain" };
                 },
                 deleteKeychainToken: () => {
@@ -257,7 +251,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         aborted: false,
                         meta: "delete",
                     };
-                    app.pendingKeychainDeletes.push(op);
+                    base.pendingKeychainDeletes.push(op);
                     return op.deferred.promise;
                 },
                 fetchStars: ({ signal }) => {
@@ -270,11 +264,13 @@ const authHost = host<AuthApp, Act, null, Snap>({
                         meta: "sync",
                     };
                     trackAbort(op, signal);
-                    app.pendingSyncs.push(op);
+                    base.pendingSyncs.push(op);
                     return op.deferred.promise;
                 },
             },
         });
+
+        const app: AuthApp = Object.assign(base, { ui });
 
         await setup.renderOnce();
         return app;
@@ -302,9 +298,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                 break;
             case "escape":
                 app.setup.mockInput.pressEscape();
-                // Wait past OpenTUI's 50ms escape disambiguation window so Esc
-                // isn't merged with the next action's keystroke as Alt+<key>.
-                await Bun.sleep(60);
+                app.clock.advance(60);
                 break;
             case "ctrlC":
                 app.setup.mockInput.pressCtrlC();
@@ -395,12 +389,12 @@ const authHost = host<AuthApp, Act, null, Snap>({
                 break;
             }
         }
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         return null;
     },
     async observe(app): Promise<Snap> {
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         const st = app.ui.getState();
         const frame = app.setup.captureCharFrame();
@@ -425,12 +419,6 @@ const authHost = host<AuthApp, Act, null, Snap>({
     },
     async close(app) {
         await app.setup.dispose();
-        if (app.prevCacheHome === undefined) {
-            delete process.env.XDG_CACHE_HOME;
-        } else {
-            process.env.XDG_CACHE_HOME = app.prevCacheHome;
-        }
-        rmSync(app.cacheDir, { recursive: true, force: true });
     },
 });
 

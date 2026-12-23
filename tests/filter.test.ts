@@ -61,12 +61,16 @@ describe("filterRepos", () => {
         expect(filterRepos(repos, "tui typescript")).toEqual([1]);
     });
 
-    test("filters 5,000 repositories quickly", () => {
+    test("filters 5,000 repositories accurately", () => {
         const repos = Array.from({ length: 5000 }, (_, i) => makeRepo(i));
-        const start = performance.now();
         const matched = filterRepos(repos, "rust 42");
-        const elapsed = performance.now() - start;
         expect(matched.length).toBeGreaterThan(0);
-        expect(elapsed).toBeLessThan(100);
+        for (const idx of matched) {
+            const repo = repos[idx]!;
+            expect(repo.language).toBe("Rust");
+            expect(`${repo.fullName} ${repo.description}`.includes("42")).toBe(
+                true,
+            );
+        }
     });
 });

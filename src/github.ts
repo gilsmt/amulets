@@ -73,10 +73,13 @@ interface GraphQLStarResponse {
     errors?: Array<{ message: string }>;
 }
 
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
 interface FetchStarsOptions {
     token: string;
     signal?: AbortSignal;
     onPage?: (repos: StarredRepo[], loaded: number, total: number) => void;
+    fetch?: FetchFn;
 }
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -85,12 +88,13 @@ export async function fetchGitHubJson<T>(
     url: string,
     init: RequestInit,
     errorPrefix: string,
+    fetchFn: FetchFn = fetch,
 ): Promise<T> {
     const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const signal = init.signal
         ? AbortSignal.any([init.signal, timeoutSignal])
         : timeoutSignal;
-    const res = await fetch(url, {
+    const res = await fetchFn(url, {
         ...init,
         signal,
         headers: {
@@ -151,6 +155,7 @@ export async function fetchAllStarredRepos(
                 signal: options.signal,
             },
             "GitHub API error",
+            options.fetch,
         );
 
         if (json.errors && json.errors.length > 0) {

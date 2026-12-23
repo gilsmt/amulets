@@ -75,9 +75,8 @@ const paginationHost = host<PaginationApp, Act, null, Snap>({
         app.queue = [];
         app.requestsMade = 0;
 
-        const origFetch = globalThis.fetch;
         let pageIdx = 0;
-        globalThis.fetch = (async () => {
+        const mockFetch = async () => {
             app.requestsMade++;
             if (app.requestsMade > MAX_SAFE_REQUESTS) {
                 return new Response(
@@ -157,10 +156,13 @@ const paginationHost = host<PaginationApp, Act, null, Snap>({
                     headers: { "Content-Type": "application/json" },
                 },
             );
-        }) as unknown as typeof fetch;
+        };
 
         try {
-            const res = await fetchAllStarredRepos({ token: "test-tok" });
+            const res = await fetchAllStarredRepos({
+                token: "test-tok",
+                fetch: mockFetch,
+            });
             app.lastResult = {
                 ok: true,
                 repoCount: res.repos.length,
@@ -173,8 +175,6 @@ const paginationHost = host<PaginationApp, Act, null, Snap>({
                 totalCount: 0,
                 error: err instanceof Error ? err.message : String(err),
             };
-        } finally {
-            globalThis.fetch = origFetch;
         }
         return null;
     },

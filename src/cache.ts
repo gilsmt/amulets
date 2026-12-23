@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { getCachePath, writeJsonAtomic } from "./config.ts";
-import { isSafeGitUrl } from "./git.ts";
+import { isSafeGitUrl, parseGitHubSlugFromRemoteUrl } from "./git.ts";
 import type { StarCache, StarredRepo } from "./types.ts";
 
 export const CACHE_TTL_MS = 60 * 60 * 1000;
@@ -23,8 +23,10 @@ function isValidStarredRepo(item: unknown): item is StarredRepo {
         typeof record.starredAt === "string" &&
         typeof record.cloneUrl === "string" &&
         isSafeGitUrl(record.cloneUrl) &&
+        parseGitHubSlugFromRemoteUrl(record.cloneUrl) !== null &&
         typeof record.sshUrl === "string" &&
-        isSafeGitUrl(record.sshUrl)
+        isSafeGitUrl(record.sshUrl) &&
+        parseGitHubSlugFromRemoteUrl(record.sshUrl) !== null
     );
 }
 

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createTestRenderer } from "@opentui/core/testing";
+import { createTestRenderer, ManualClock } from "@opentui/core/testing";
 import type { StarredRepo } from "../src/types.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
+
+const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function makeRepos(count: number): StarredRepo[] {
     return Array.from({ length: count }, (_, i) => ({
@@ -96,12 +98,12 @@ describe("amulets TUI", () => {
             expect(frame).toContain("[o] github");
 
             setup.mockInput.pressKey("e");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
             expect(editorCalls).toEqual(["code:/tmp/amulets-ui-test/repo-0"]);
 
             setup.mockInput.pressKey("o");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
             expect(browserCalls).toEqual(["https://github.com/org-0/repo-0"]);
 
@@ -119,14 +121,14 @@ describe("amulets TUI", () => {
             await setup.renderOnce();
             expect(ui.getState().selectedIdx).toBe(1);
             setup.mockInput.pressKey("o");
-            await Bun.sleep(10);
+            await flushAsync();
             expect(browserCalls).toEqual([
                 "https://github.com/org-0/repo-0",
                 "https://github.com/org-1/repo-1",
             ]);
 
             setup.mockInput.pressKey(" ");
-            await Bun.sleep(20);
+            await flushAsync();
             await setup.renderOnce();
             expect(clonedCalls).toEqual(["org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(2);
@@ -135,7 +137,7 @@ describe("amulets TUI", () => {
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("confirm-delete");
             setup.mockInput.pressKey("y");
-            await Bun.sleep(20);
+            await flushAsync();
             await setup.renderOnce();
             expect(deletedCalls).toEqual(["/tmp/amulets-ui-test/org-1/repo-1"]);
             expect(ui.getState().clonedCount).toBe(1);
@@ -206,7 +208,7 @@ describe("amulets TUI", () => {
             expect(ui.getState().clonedCount).toBe(0);
 
             setup.mockInput.pressEnter();
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
 
             expect(cloneCount).toBe(0);
@@ -257,7 +259,7 @@ describe("amulets TUI", () => {
             expect(ui.getState().clonedCount).toBe(0);
 
             setup.mockInput.pressKey("e");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
 
             expect(editorCalls).toEqual(["code:/tmp/amulets-ui-test/repo-0"]);
@@ -269,7 +271,12 @@ describe("amulets TUI", () => {
     });
 
     test("masks PAT entry and accepts pasted tokens", async () => {
-        const setup = await createTestRenderer({ width: 80, height: 12 });
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 80,
+            height: 12,
+            clock,
+        });
         try {
             const ui = mountAmuletsUI(setup.renderer, {
                 config: {
@@ -290,7 +297,7 @@ describe("amulets TUI", () => {
 
             await setup.renderOnce();
             setup.mockInput.pressKey("a");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("auth");
 
@@ -316,7 +323,8 @@ describe("amulets TUI", () => {
             expect((frame.match(/•/g) ?? []).length).toBe(17);
 
             setup.mockInput.pressEscape();
-            await Bun.sleep(100);
+            clock.advance(60);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
         } finally {
@@ -384,7 +392,7 @@ describe("amulets TUI", () => {
             expect(setup.captureCharFrame()).toContain("already busy");
 
             resolveDelete("/tmp/amulets-ui-test/org-0/repo-0");
-            await Bun.sleep(20);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().clonedCount).toBe(0);
             expect(setup.captureCharFrame()).toContain("Deleted");
@@ -468,6 +476,11 @@ describe("amulets TUI", () => {
             ["org-1/repo-0", "/tmp/amulets-ui-test/org-1/repo-0"],
         ]);
 
+        let resolveSyncDone!: () => void;
+        const syncDone = new Promise<void>((resolve) => {
+            resolveSyncDone = resolve;
+        });
+
         try {
             const ui = mountAmuletsUI(setup.renderer, {
                 config: {
@@ -492,18 +505,21 @@ describe("amulets TUI", () => {
                         for (const page of pages) {
                             all.push(...page);
                             onPage?.(page, all.length, 6);
-                            await Bun.sleep(1);
+                            await Promise.resolve();
                         }
                         return { repos: all, totalCount: all.length };
                     },
-                    saveStarCache: () => {},
+                    saveStarCache: () => {
+                        resolveSyncDone();
+                    },
                     saveConfig: () => {},
                     readGhToken: async () => null,
                     recordHistory: () => [],
                 },
             });
 
-            await Bun.sleep(30);
+            await syncDone;
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().clonedCount).toBe(1);
             // 1 on mount + 1 before cold streaming + 1 final authoritative scan (not +3 per page).
@@ -653,7 +669,12 @@ describe("amulets TUI", () => {
     });
 
     test("hides browse-mode repo actions from prompt bar in auth and device-flow views", async () => {
-        const setup = await createTestRenderer({ width: 96, height: 14 });
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 96,
+            height: 14,
+            clock,
+        });
         const local = new Map<string, string>([
             ["org-0/repo-0", "/tmp/amulets-ui-test/repo-0"],
         ]);
@@ -704,7 +725,7 @@ describe("amulets TUI", () => {
             expect(setup.captureCharFrame()).toContain("[e] code");
 
             setup.mockInput.pressKey("a");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("auth");
             const authFrame = setup.captureCharFrame();
@@ -714,7 +735,7 @@ describe("amulets TUI", () => {
             expect(authFrame).not.toContain("[↵] delete");
 
             setup.mockInput.pressKey("d");
-            await Bun.sleep(10);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("auth-device");
             const deviceFrame = setup.captureCharFrame();
@@ -724,7 +745,8 @@ describe("amulets TUI", () => {
             expect(deviceFrame).not.toContain("[↵] delete");
 
             setup.mockInput.pressEscape();
-            await Bun.sleep(100);
+            clock.advance(60);
+            await flushAsync();
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
         } finally {

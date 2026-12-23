@@ -8,11 +8,9 @@ import {
 } from "@anomaly/tear/mbt";
 import {
     createTestRenderer,
+    ManualClock,
     type TestRendererSetup,
 } from "@opentui/core/testing";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { StarredRepo } from "../src/types.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
 
@@ -65,9 +63,8 @@ interface PendingClone {
 
 interface AppInstance {
     setup: TestRendererSetup;
+    clock: ManualClock;
     ui: ReturnType<typeof mountAmuletsUI>;
-    cacheDir: string;
-    prevCacheHome: string | undefined;
     clonedByDir: Map<string, Map<string, string>>;
     pendingSyncs: PendingSync[];
     pendingClones: PendingClone[];
@@ -132,7 +129,10 @@ const DIR_A = "/tmp/amulets-tear-a";
 const DIR_B = "/tmp/amulets-tear-b";
 const SECRET_PAT = "ghp_tear_secret_123";
 
-function getDirMap(app: AppInstance, dir: string): Map<string, string> {
+function getDirMap(
+    app: Pick<AppInstance, "clonedByDir">,
+    dir: string,
+): Map<string, string> {
     let map = app.clonedByDir.get(dir);
     if (!map) {
         map = new Map<string, string>();
@@ -141,20 +141,16 @@ function getDirMap(app: AppInstance, dir: string): Map<string, string> {
     return map;
 }
 
-const flushMicrotasks = async () => {
-    for (let i = 0; i < 4; i++) await Promise.resolve();
-};
+const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 const appHost = host<AppInstance, Act, null, Snap>({
     async open() {
-        const cacheDir = mkdtempSync(join(tmpdir(), "amulets-tear-cache-"));
-        const prevCacheHome = process.env.XDG_CACHE_HOME;
-        process.env.XDG_CACHE_HOME = cacheDir;
-
+        const clock = new ManualClock();
         const setup = await createTestRenderer({
             width: 80,
             height: 14,
             exitOnCtrlC: false,
+            clock,
         });
         const clonedByDir = new Map<string, Map<string, string>>([
             [DIR_A, new Map([["org-0/repo-0", `${DIR_A}/repo-0`]])],
@@ -163,11 +159,9 @@ const appHost = host<AppInstance, Act, null, Snap>({
         const pendingSyncs: PendingSync[] = [];
         const pendingClones: PendingClone[] = [];
 
-        const instance: AppInstance = {
+        const base = {
             setup,
-            ui: undefined as unknown as ReturnType<typeof mountAmuletsUI>,
-            cacheDir,
-            prevCacheHome,
+            clock,
             clonedByDir,
             pendingSyncs,
             pendingClones,
@@ -178,7 +172,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
             exited: false,
         };
 
-        instance.ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountAmuletsUI(setup.renderer, {
             config: {
                 cloneDir: DIR_A,
                 protocol: "https",
@@ -192,7 +186,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
             initialRepos: makeRepos(4),
             refreshOnStart: false,
             onExit: () => {
-                instance.exited = true;
+                base.exited = true;
             },
             deps: {
                 fetchStars: ({ signal, onPage }) => {
@@ -201,7 +195,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                         totalCount: number;
                     }>();
                     const entry: PendingSync = {
-                        id: instance.nextSyncId++,
+                        id: base.nextSyncId++,
                         onPage,
                         deferred: d,
                         aborted: false,
@@ -214,7 +208,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     return d.promise;
                 },
                 discoverLocalRepos: (cloneDir) => {
-                    const map = getDirMap(instance, cloneDir);
+                    const map = getDirMap(base, cloneDir);
                     const result = new Map<string, string>();
                     for (const [fullName, path] of map) {
                         result.set(fullName.toLowerCase(), path);
@@ -222,7 +216,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     return result;
                 },
                 findLocalRepoPath: (cloneDir, repo) =>
-                    getDirMap(instance, cloneDir).get(
+                    getDirMap(base, cloneDir).get(
                         `${repo.owner}/${repo.name}`,
                     ) ?? null,
                 cloneRepo: (repo, cfg) => {
@@ -235,14 +229,16 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     return d.promise;
                 },
                 deleteLocalRepo: async (cloneDir, targetPath) => {
-                    const map = getDirMap(instance, cloneDir);
+                    const map = getDirMap(base, cloneDir);
                     for (const [k, v] of map) {
                         if (v === targetPath) map.delete(k);
                     }
-                    instance.deletedCount++;
+                    base.deletedCount++;
                     return targetPath;
                 },
                 saveConfig: () => {},
+                loadStarCache: () => null,
+                saveStarCache: () => {},
                 readGhToken: async () => null,
                 detectEditor: () => ({
                     cmd: "zed",
@@ -251,14 +247,16 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     isTerminal: false,
                 }),
                 openInEditor: async () => {
-                    instance.openedCount++;
+                    base.openedCount++;
                 },
                 openInBrowser: async () => {
-                    instance.browserCount++;
+                    base.browserCount++;
                 },
                 recordHistory: () => [],
             },
         });
+
+        const instance: AppInstance = Object.assign(base, { ui });
 
         await setup.renderOnce();
         return instance;
@@ -288,6 +286,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 break;
             case "escape":
                 app.setup.mockInput.pressEscape();
+                app.clock.advance(60);
                 break;
             case "ctrlC":
                 app.setup.mockInput.pressCtrlC();
@@ -305,9 +304,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 app.setup.mockInput.pressKey("c");
                 break;
             case "submitConfigDir":
-                for (let i = 0; i < 40; i++) {
-                    app.setup.mockInput.pressBackspace();
-                }
+                app.setup.mockInput.pressKey("u", { ctrl: true });
                 await app.setup.mockInput.typeText(a.dir);
                 app.setup.mockInput.pressEnter();
                 break;
@@ -379,12 +376,12 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 await app.setup.mockInput.typeText(a.text);
                 break;
         }
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         return null;
     },
     async observe(app): Promise<Snap> {
-        await flushMicrotasks();
+        await flushAsync();
         await app.setup.renderOnce();
         const st = app.ui.getState();
         const frame = app.setup.captureCharFrame();
@@ -402,12 +399,6 @@ const appHost = host<AppInstance, Act, null, Snap>({
     },
     async close(app) {
         await app.setup.dispose();
-        if (app.prevCacheHome === undefined) {
-            delete process.env.XDG_CACHE_HOME;
-        } else {
-            process.env.XDG_CACHE_HOME = app.prevCacheHome;
-        }
-        rmSync(app.cacheDir, { recursive: true, force: true });
     },
 });
 
