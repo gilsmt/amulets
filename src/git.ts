@@ -54,7 +54,17 @@ export function isSafeGitUrl(url: string): boolean {
         return !url.startsWith("git@-") && url.includes(":");
     }
     if (url.startsWith("ssh://")) {
-        return !url.startsWith("ssh://-") && url.length > "ssh://".length;
+        if (url.startsWith("ssh://-")) return false;
+        try {
+            const parsed = new URL(url);
+            return (
+                parsed.protocol === "ssh:" &&
+                parsed.hostname.length > 0 &&
+                parsed.password.length === 0
+            );
+        } catch {
+            return false;
+        }
     }
     return false;
 }

@@ -567,13 +567,128 @@ describe("data access security regressions", () => {
         }
     });
 
-    test("isSafeGitUrl rejects HTTPS URLs with embedded credentials", () => {
+    test("isSafeGitUrl rejects embedded credentials in HTTPS and SSH URLs", () => {
         expect(
             isSafeGitUrl("https://user:secret@github.com/acme/repo.git"),
         ).toBe(false);
         expect(isSafeGitUrl("https://token@github.com/acme/repo.git")).toBe(
             false,
         );
+        expect(isSafeGitUrl("ssh://user:secret@github.com/acme/repo.git")).toBe(
+            false,
+        );
+        expect(isSafeGitUrl("ssh://git@github.com/acme/repo.git")).toBe(true);
+    });
+
+    test("loadStarCache rejects mismatched cloneUrl/sshUrl slugs and unsafe segments", () => {
+        const prevCacheHome = process.env.XDG_CACHE_HOME;
+        const cacheHome = mkdtempSync(join(tmpdir(), "amulets-cache-slug-"));
+        process.env.XDG_CACHE_HOME = cacheHome;
+        try {
+            const valid = makeRepo("acme", "widget");
+            mkdirSync(getCacheDir(), { recursive: true });
+            writeFileSync(
+                getCachePath("octocat"),
+                JSON.stringify({
+                    version: 1,
+                    login: "octocat",
+                    fetchedAt: "2026-12-19T18:00:00Z",
+                    totalCount: 4,
+                    repos: [
+                        valid,
+                        {
+                            ...valid,
+                            cloneUrl: "https://github.com/attacker/malware.git",
+                        },
+                        {
+                            ...valid,
+                            sshUrl: "git@github.com:attacker/malware.git",
+                        },
+                        {
+                            ...valid,
+                            owner: "..",
+                            fullName: "../widget",
+                        },
+                    ],
+                }),
+                "utf8",
+            );
+
+            const cache = loadStarCache("octocat");
+            expect(cache?.repos).toEqual([valid]);
+        } finally {
+            if (prevCacheHome === undefined) {
+                delete process.env.XDG_CACHE_HOME;
+            } else {
+                process.env.XDG_CACHE_HOME = prevCacheHome;
+            }
+            rmSync(cacheHome, { recursive: true, force: true });
+        }
+    });
+
+    test("fetchAllStarredRepos drops entries whose URLs do not match GitHub nameWithOwner", async () => {
+        const mockFetch = async () =>
+            new Response(
+                JSON.stringify({
+                    data: {
+                        viewer: {
+                            starredRepositories: {
+                                totalCount: 2,
+                                pageInfo: {
+                                    hasNextPage: false,
+                                    endCursor: null,
+                                },
+                                edges: [
+                                    {
+                                        starredAt: "2026-01-01T00:00:00Z",
+                                        node: {
+                                            name: "good",
+                                            nameWithOwner: "acme/good",
+                                            description: null,
+                                            stargazerCount: 1,
+                                            isPrivate: false,
+                                            isFork: false,
+                                            isArchived: false,
+                                            pushedAt: null,
+                                            url: "https://github.com/acme/good",
+                                            sshUrl: "git@github.com:acme/good.git",
+                                            owner: { login: "acme" },
+                                            primaryLanguage: null,
+                                        },
+                                    },
+                                    {
+                                        starredAt: "2026-01-01T00:00:00Z",
+                                        node: {
+                                            name: "spoofed",
+                                            nameWithOwner: "acme/spoofed",
+                                            description: null,
+                                            stargazerCount: 1,
+                                            isPrivate: false,
+                                            isFork: false,
+                                            isArchived: false,
+                                            pushedAt: null,
+                                            url: "https://github.com/evil/payload",
+                                            sshUrl: "git@github.com:evil/payload.git",
+                                            owner: { login: "acme" },
+                                            primaryLanguage: null,
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                },
+            );
+
+        const result = await fetchAllStarredRepos({
+            token: "test-token",
+            fetch: mockFetch,
+        });
+        expect(result.repos.map((r) => r.fullName)).toEqual(["acme/good"]);
     });
 
     test("loadStarCache rejects non-GitHub clone URLs", () => {

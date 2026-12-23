@@ -1,3 +1,4 @@
+import { isSafeGitUrl, parseGitHubSlugFromRemoteUrl } from "./git.ts";
 import type { StarredRepo } from "./types.ts";
 
 const GITHUB_USER_AGENT = "amulets";
@@ -175,6 +176,16 @@ export async function fetchAllStarredRepos(
             const key = node.nameWithOwner.toLowerCase();
             if (seenRepos.has(key)) continue;
             seenRepos.add(key);
+            const expectedSlug = node.nameWithOwner.toLowerCase();
+            const cloneUrl = `${node.url}.git`;
+            if (
+                !isSafeGitUrl(cloneUrl) ||
+                parseGitHubSlugFromRemoteUrl(cloneUrl) !== expectedSlug ||
+                !isSafeGitUrl(node.sshUrl) ||
+                parseGitHubSlugFromRemoteUrl(node.sshUrl) !== expectedSlug
+            ) {
+                continue;
+            }
             pageRepos.push({
                 fullName: node.nameWithOwner,
                 owner: node.owner.login,
@@ -187,7 +198,7 @@ export async function fetchAllStarredRepos(
                 isArchived: node.isArchived,
                 pushedAt: node.pushedAt ?? "",
                 starredAt,
-                cloneUrl: `${node.url}.git`,
+                cloneUrl,
                 sshUrl: node.sshUrl,
             });
         }
