@@ -1,4 +1,4 @@
-import { parseArgs as parseNodeArgs } from "node:util";
+import { parseArgs } from "node:util";
 import { version as VERSION } from "../package.json" with { type: "json" };
 import {
     authenticateAndSaveToken,
@@ -320,7 +320,7 @@ async function resolveStarredRepo(
 }
 
 async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
-    const { values, positionals } = parseNodeArgs({
+    const { values, positionals } = parseArgs({
         args: argv,
         strict: true,
         allowPositionals: true,
@@ -440,7 +440,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 function runPathCommand(argv: string[], deps: CliDeps): number {
-    const { values, positionals } = parseNodeArgs({
+    const { values, positionals } = parseArgs({
         args: argv,
         strict: true,
         allowPositionals: true,
@@ -487,7 +487,7 @@ function runPathCommand(argv: string[], deps: CliDeps): number {
 }
 
 async function runRmCommand(argv: string[], deps: CliDeps): Promise<number> {
-    const { values, positionals } = parseNodeArgs({
+    const { values, positionals } = parseArgs({
         args: argv,
         strict: true,
         allowPositionals: true,
@@ -685,7 +685,7 @@ export async function runCli(
     if (first === "path") return runPathCommand(argv.slice(1), deps);
     if (first === "rm") return runRmCommand(argv.slice(1), deps);
 
-    const { values, positionals } = parseNodeArgs({
+    const { values, positionals } = parseArgs({
         args: argv,
         strict: true,
         allowPositionals: true,

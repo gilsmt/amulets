@@ -488,8 +488,7 @@ export function mountAmuletsUI(
         if (key.name === "escape") {
             setMode({ kind: "browse" });
         } else if (key.name === "return") {
-            const token = state.mode.token;
-            void actions.finishPatLogin(token);
+            void actions.finishPatLogin(state.mode.token);
         } else if (key.name === "backspace") {
             state.mode = {
                 kind: "auth-pat",

@@ -121,11 +121,8 @@ export function recomputeFilter(
     listHeight: number,
     preserveSelection = false,
 ): void {
-    const prevSelected = state.selectedIdx;
     state.filteredIndices = filterRepos(state.repos, state.query);
-    if (preserveSelection) {
-        state.selectedIdx = prevSelected;
-    } else {
+    if (!preserveSelection) {
         state.selectedIdx = 0;
         state.scrollOffset = 0;
     }

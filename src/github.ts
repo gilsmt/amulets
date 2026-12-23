@@ -173,10 +173,9 @@ export async function fetchAllStarredRepos(
         for (const edge of starredRepositories.edges) {
             if (!edge?.node) continue;
             const { starredAt, node } = edge;
-            const key = node.nameWithOwner.toLowerCase();
-            if (seenRepos.has(key)) continue;
-            seenRepos.add(key);
             const expectedSlug = node.nameWithOwner.toLowerCase();
+            if (seenRepos.has(expectedSlug)) continue;
+            seenRepos.add(expectedSlug);
             const cloneUrl = `${node.url}.git`;
             if (
                 !isSafeGitUrl(cloneUrl) ||
