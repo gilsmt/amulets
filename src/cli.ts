@@ -809,10 +809,16 @@ export async function runCli(
             values.json || values.local
                 ? deps.scanLocalRepos(config.cloneDir, repos)
                 : new Map<string, string>();
-        const filtered =
-            values.filter !== undefined
-                ? filterRepos(repos, values.filter).map((idx) => repos[idx]!)
-                : repos;
+        let filtered: StarredRepo[];
+        if (values.filter !== undefined) {
+            filtered = [];
+            for (const idx of filterRepos(repos, values.filter)) {
+                const repo = repos[idx];
+                if (repo) filtered.push(repo);
+            }
+        } else {
+            filtered = repos;
+        }
         const output = values.local
             ? filtered.filter((repo) => localMap.has(repo.fullName))
             : filtered;

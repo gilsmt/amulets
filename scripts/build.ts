@@ -38,7 +38,63 @@ const UNUSED_FEATURES = [
     "ipc",
     "temporal",
     "shadow-realm",
+    "webassembly",
+    "worker",
+    "native-addons",
+    "node-vm",
+    "web-crypto",
+    "bun-jsc",
+    "serialize",
+    "module-graph",
+    "mmap",
+    "alloc-unsafe",
+    "plugin",
+    "terminal",
+    "glob",
+    "semver",
+    "diff",
+    "color",
+    "hash",
+    "crypto-hasher",
+    "url-pattern",
+    "bun-info",
+    "macros",
+    "source-maps",
 ] as const;
+
+// Safe to trim only under AOT paired with disallowCodeGenerationFromStrings: "strict",
+// which makes new Function() in bun-ffi-structs throw EvalError (handled cleanly) instead
+// of ERR_FEATURE_REMOVED.
+const AOT_ONLY_UNUSED_FEATURES = ["interpreter"] as const;
+
+// amulets never uses OpenTUI's tree-sitter highlighting, so stub its unused
+// parser worker and .wasm/.scm grammar assets (~6.5 MiB).
+const stripUnusedOpenTuiAssets: Bun.BunPlugin = {
+    name: "strip-unused-opentui-assets",
+    setup(build) {
+        build.onResolve(
+            {
+                filter: /^(?:@opentui\/core\/parser\.worker|web-tree-sitter\/.*|\.\/assets\/.*\.(?:wasm|scm))$/,
+            },
+            (args) => {
+                if (
+                    args.path.startsWith("./assets/") &&
+                    !args.importer.includes("@opentui/core")
+                ) {
+                    return undefined;
+                }
+                return { path: args.path, namespace: "unused-opentui-asset" };
+            },
+        );
+        build.onLoad(
+            { filter: /.*/, namespace: "unused-opentui-asset" },
+            () => ({
+                contents: "export default '';",
+                loader: "js",
+            }),
+        );
+    },
+};
 
 function parseFlag(name: string): string | undefined {
     const idx = process.argv.indexOf(name);
@@ -48,6 +104,10 @@ function parseFlag(name: string): string | undefined {
         throw new Error(`Missing value for ${name}`);
     }
     return value;
+}
+
+function hasFlag(name: string): boolean {
+    return process.argv.includes(name);
 }
 
 function detectHostLinuxLibc(): "glibc" | "musl" {
@@ -72,6 +132,7 @@ function resolveLibcForTarget(target?: string): "glibc" | "musl" | undefined {
 
 const target = parseFlag("--target");
 const outfile = parseFlag("--outfile") ?? "./dist/amulets";
+const useAot = !hasFlag("--no-aot");
 const libc = resolveLibcForTarget(target);
 
 const define: Record<string, string> = {};
@@ -82,11 +143,22 @@ if (libc) {
 const result = await Bun.build({
     entrypoints: ["./src/index.ts"],
     minify: true,
-    bytecode: true,
-    format: "esm",
+    plugins: [stripUnusedOpenTuiAssets],
+    ...(useAot ? {} : { bytecode: true, format: "esm" }),
     compile: {
         outfile,
-        trim: { remove: [...UNUSED_FEATURES] },
+        ...(useAot
+            ? {
+                  aot: true,
+                  disallowCodeGenerationFromStrings: "strict",
+                  functionSource: false,
+                  trim: {
+                      remove: [...UNUSED_FEATURES, ...AOT_ONLY_UNUSED_FEATURES],
+                  },
+              }
+            : {
+                  trim: { remove: [...UNUSED_FEATURES] },
+              }),
         autoloadDotenv: false,
         autoloadBunfig: false,
         ...(target ? { target: target as Bun.Build.CompileTarget } : {}),

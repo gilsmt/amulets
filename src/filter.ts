@@ -7,20 +7,26 @@ interface IndexedRepo {
     readonly description: string;
 }
 
-const searchIndexCache = new WeakMap<readonly StarredRepo[], IndexedRepo[]>();
+let cachedRepos: readonly StarredRepo[] | null = null;
+let cachedIndex: IndexedRepo[] = [];
 
 function getSearchIndex(repos: readonly StarredRepo[]): IndexedRepo[] {
-    let indexed = searchIndexCache.get(repos);
-    if (!indexed || indexed.length !== repos.length) {
-        indexed = repos.map((repo) => ({
-            fullName: repo.fullName.toLowerCase(),
-            name: repo.name.toLowerCase(),
-            language: repo.language.toLowerCase(),
-            description: repo.description.toLowerCase(),
-        }));
-        searchIndexCache.set(repos, indexed);
+    if (cachedRepos !== repos || cachedIndex.length !== repos.length) {
+        const next: IndexedRepo[] = [];
+        for (let i = 0; i < repos.length; i++) {
+            const repo = repos[i];
+            if (!repo) continue;
+            next.push({
+                fullName: repo.fullName.toLowerCase(),
+                name: repo.name.toLowerCase(),
+                language: repo.language.toLowerCase(),
+                description: repo.description.toLowerCase(),
+            });
+        }
+        cachedRepos = repos;
+        cachedIndex = next;
     }
-    return indexed;
+    return cachedIndex;
 }
 
 /**

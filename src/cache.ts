@@ -5,49 +5,80 @@ import type { StarCache, StarredRepo } from "./types.ts";
 
 export const CACHE_TTL_MS = 60 * 60 * 1000;
 
-function isValidStarredRepo(item: unknown): item is StarredRepo {
-    if (typeof item !== "object" || item === null) return false;
+function parseStarredRepo(item: unknown): StarredRepo | null {
+    if (typeof item !== "object" || item === null) return null;
     const record = item as Record<string, unknown>;
+    const fullName = record.fullName;
+    const owner = record.owner;
+    const name = record.name;
+    const description = record.description;
+    const language = record.language;
+    const stars = record.stars;
+    const isPrivate = record.isPrivate;
+    const isFork = record.isFork;
+    const isArchived = record.isArchived;
+    const pushedAt = record.pushedAt;
+    const starredAt = record.starredAt;
+    const cloneUrl = record.cloneUrl;
+    const sshUrl = record.sshUrl;
     if (
-        typeof record.fullName !== "string" ||
-        typeof record.owner !== "string" ||
-        typeof record.name !== "string" ||
-        typeof record.description !== "string" ||
-        typeof record.language !== "string" ||
-        typeof record.stars !== "number" ||
-        !Number.isFinite(record.stars) ||
-        typeof record.isPrivate !== "boolean" ||
-        typeof record.isFork !== "boolean" ||
-        typeof record.isArchived !== "boolean" ||
-        typeof record.pushedAt !== "string" ||
-        typeof record.starredAt !== "string" ||
-        typeof record.cloneUrl !== "string" ||
-        typeof record.sshUrl !== "string"
+        typeof fullName !== "string" ||
+        typeof owner !== "string" ||
+        typeof name !== "string" ||
+        typeof description !== "string" ||
+        typeof language !== "string" ||
+        typeof stars !== "number" ||
+        !Number.isFinite(stars) ||
+        typeof isPrivate !== "boolean" ||
+        typeof isFork !== "boolean" ||
+        typeof isArchived !== "boolean" ||
+        typeof pushedAt !== "string" ||
+        typeof starredAt !== "string" ||
+        typeof cloneUrl !== "string" ||
+        typeof sshUrl !== "string"
     ) {
-        return false;
+        return null;
     }
     if (
-        !record.owner ||
-        !record.name ||
-        record.owner === "." ||
-        record.owner === ".." ||
-        record.name === "." ||
-        record.name === ".." ||
-        record.owner.includes("/") ||
-        record.owner.includes("\\") ||
-        record.name.includes("/") ||
-        record.name.includes("\\")
+        !owner ||
+        !name ||
+        owner === "." ||
+        owner === ".." ||
+        name === "." ||
+        name === ".." ||
+        owner.includes("/") ||
+        owner.includes("\\") ||
+        name.includes("/") ||
+        name.includes("\\")
     ) {
-        return false;
+        return null;
     }
-    const expectedSlug = `${record.owner}/${record.name}`.toLowerCase();
-    return (
-        record.fullName.toLowerCase() === expectedSlug &&
-        isSafeGitUrl(record.cloneUrl) &&
-        parseGitHubSlugFromRemoteUrl(record.cloneUrl) === expectedSlug &&
-        isSafeGitUrl(record.sshUrl) &&
-        parseGitHubSlugFromRemoteUrl(record.sshUrl) === expectedSlug
-    );
+    const expectedSlug = `${owner}/${name}`.toLowerCase();
+    if (
+        fullName.toLowerCase() !== expectedSlug ||
+        !isSafeGitUrl(cloneUrl) ||
+        parseGitHubSlugFromRemoteUrl(cloneUrl) !== expectedSlug ||
+        !isSafeGitUrl(sshUrl) ||
+        parseGitHubSlugFromRemoteUrl(sshUrl) !== expectedSlug
+    ) {
+        return null;
+    }
+    // Copy validated fields into an owned literal so AOT preserves StarredRepo layout.
+    return {
+        fullName,
+        owner,
+        name,
+        description,
+        language,
+        stars,
+        isPrivate,
+        isFork,
+        isArchived,
+        pushedAt,
+        starredAt,
+        cloneUrl,
+        sshUrl,
+    };
 }
 
 export function isCacheFresh(
@@ -64,9 +95,11 @@ export function isCacheFresh(
 
 export function loadStarCache(login: string): StarCache | null {
     try {
-        const parsed = JSON.parse(
+        const raw: unknown = JSON.parse(
             readFileSync(getCachePath(login), "utf8"),
-        ) as Partial<StarCache>;
+        );
+        if (typeof raw !== "object" || raw === null) return null;
+        const parsed = raw as Record<string, unknown>;
         if (
             parsed.version !== 1 ||
             parsed.login !== login ||
@@ -74,10 +107,14 @@ export function loadStarCache(login: string): StarCache | null {
         ) {
             return null;
         }
-        const validRepos = parsed.repos.filter(isValidStarredRepo);
+        const validRepos: StarredRepo[] = [];
+        for (const item of parsed.repos) {
+            const repo = parseStarredRepo(item);
+            if (repo) validRepos.push(repo);
+        }
         return {
             version: 1,
-            login: parsed.login,
+            login,
             fetchedAt:
                 typeof parsed.fetchedAt === "string" ? parsed.fetchedAt : "",
             totalCount:

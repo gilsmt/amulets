@@ -139,8 +139,10 @@ export function detectEditor(
     const pathExists = options.pathExists ?? existsSync;
     const platform = options.platform ?? process.platform;
 
-    for (const raw of [env.VISUAL, env.EDITOR]) {
-        if (!raw || raw.trim().length === 0) continue;
+    const visual = typeof env.VISUAL === "string" ? env.VISUAL : "";
+    const editor = typeof env.EDITOR === "string" ? env.EDITOR : "";
+    for (const raw of [visual, editor]) {
+        if (raw.trim().length === 0) continue;
         const parsed = parseEditorCommand(raw);
         if (parsed && isCommandAvailable(parsed.cmd, which, pathExists)) {
             return parsed;

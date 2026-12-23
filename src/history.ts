@@ -16,29 +16,44 @@ interface HistoryFile {
     readonly entries: HistoryEntry[];
 }
 
-function isValidEntry(item: unknown): item is HistoryEntry {
-    if (typeof item !== "object" || item === null) return false;
+function parseHistoryEntry(item: unknown): HistoryEntry | null {
+    if (typeof item !== "object" || item === null) return null;
     const record = item as Record<string, unknown>;
-    return (
-        typeof record.repo === "string" &&
-        record.repo.length > 0 &&
-        typeof record.action === "string" &&
-        VALID_ACTIONS.has(record.action as HistoryAction) &&
-        typeof record.at === "string" &&
-        Number.isFinite(Date.parse(record.at)) &&
-        (record.path === undefined || typeof record.path === "string")
-    );
+    const repo = record.repo;
+    const action = record.action;
+    const at = record.at;
+    const path = record.path;
+    if (
+        typeof repo !== "string" ||
+        repo.length === 0 ||
+        typeof action !== "string" ||
+        !VALID_ACTIONS.has(action as HistoryAction) ||
+        typeof at !== "string" ||
+        !Number.isFinite(Date.parse(at)) ||
+        (path !== undefined && typeof path !== "string")
+    ) {
+        return null;
+    }
+    const validAction = action as HistoryAction;
+    return typeof path === "string"
+        ? { repo, action: validAction, at, path }
+        : { repo, action: validAction, at };
 }
 
 export function loadHistory(): HistoryEntry[] {
     try {
-        const parsed = JSON.parse(
-            readFileSync(getHistoryPath(), "utf8"),
-        ) as Partial<HistoryFile>;
+        const raw: unknown = JSON.parse(readFileSync(getHistoryPath(), "utf8"));
+        if (typeof raw !== "object" || raw === null) return [];
+        const parsed = raw as Record<string, unknown>;
         if (parsed.version !== 1 || !Array.isArray(parsed.entries)) {
             return [];
         }
-        return parsed.entries.filter(isValidEntry);
+        const entries: HistoryEntry[] = [];
+        for (const item of parsed.entries) {
+            const entry = parseHistoryEntry(item);
+            if (entry) entries.push(entry);
+        }
+        return entries;
     } catch {
         return [];
     }

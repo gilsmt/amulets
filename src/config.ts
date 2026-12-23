@@ -93,9 +93,11 @@ export function loadConfig(): AppConfig {
     };
 
     try {
-        const raw = JSON.parse(
+        const parsed: unknown = JSON.parse(
             readFileSync(getConfigPath(), "utf8"),
-        ) as Partial<AppConfig>;
+        );
+        if (typeof parsed !== "object" || parsed === null) return fallback;
+        const raw = parsed as Record<string, unknown>;
         return {
             cloneDir:
                 typeof raw.cloneDir === "string" &&

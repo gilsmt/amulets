@@ -187,23 +187,27 @@ export async function fetchAllStarredRepos(
                 continue;
             }
             pageRepos.push({
-                fullName: node.nameWithOwner,
-                owner: node.owner.login,
-                name: node.name,
-                description: node.description ?? "",
-                language: node.primaryLanguage?.name ?? "",
-                stars: node.stargazerCount,
-                isPrivate: node.isPrivate,
-                isFork: node.isFork,
-                isArchived: node.isArchived,
-                pushedAt: node.pushedAt ?? "",
-                starredAt,
+                fullName: String(node.nameWithOwner),
+                owner: String(node.owner.login),
+                name: String(node.name),
+                description: node.description ? String(node.description) : "",
+                language: node.primaryLanguage?.name
+                    ? String(node.primaryLanguage.name)
+                    : "",
+                stars: Number(node.stargazerCount),
+                isPrivate: Boolean(node.isPrivate),
+                isFork: Boolean(node.isFork),
+                isArchived: Boolean(node.isArchived),
+                pushedAt: node.pushedAt ? String(node.pushedAt) : "",
+                starredAt: String(starredAt),
                 cloneUrl,
-                sshUrl: node.sshUrl,
+                sshUrl: String(node.sshUrl),
             });
         }
 
-        repos.push(...pageRepos);
+        for (const repo of pageRepos) {
+            repos.push(repo);
+        }
         options.onPage?.(pageRepos, repos.length, totalCount);
 
         const nextCursor = starredRepositories.pageInfo.endCursor;

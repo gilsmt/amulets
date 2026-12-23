@@ -342,7 +342,7 @@ export function createUIActions(ctx: ActionsContext) {
                 { ...state.config, cloneDir: cloneDirSnapshot },
                 (line) => {
                     if (state.destroyed) return;
-                    const now = performance.now();
+                    const now = Number(performance.now());
                     if (now - lastProgressAt < 40) return;
                     lastProgressAt = now;
                     state.status = {
