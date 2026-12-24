@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
     clearCachedSession,
     readEnvToken,
+    readGhToken,
     resolveAuthSession,
 } from "../src/auth.ts";
 import { fetchAllStarredRepos } from "../src/github.ts";
@@ -133,5 +134,29 @@ describe("resolveAuthSession", () => {
             caughtMessage = err instanceof Error ? err.message : String(err);
         }
         expect(caughtMessage).toContain("(401)");
+    });
+
+    test("readGhToken returns null within timeout even when a descendant keeps stdout open", async () => {
+        if (process.platform === "win32") return;
+        const binDir = mkdtempSync(join(tmpdir(), "amulets-gh-timeout-"));
+        const prevPath = process.env.PATH;
+        try {
+            const shim = join(binDir, "gh");
+            writeFileSync(shim, "#!/bin/sh\nsleep 5 &\nwait\n", "utf8");
+            chmodSync(shim, 0o755);
+            process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+
+            const start = Date.now();
+            const token = await readGhToken(100);
+            expect(token).toBeNull();
+            expect(Date.now() - start).toBeLessThan(2_000);
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            rmSync(binDir, { recursive: true, force: true });
+        }
     });
 });

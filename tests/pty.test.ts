@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dir, "..");
+const ENTRY = join(ROOT, "src/index.ts");
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+}
+
+async function waitForOutput(
+    getOutput: () => string,
+    needle: string,
+    timeoutMs = 8_000,
+): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (getOutput().includes(needle)) return;
+        await Bun.sleep(20);
+    }
+    throw new Error(
+        `Timed out waiting for ${JSON.stringify(needle)} in PTY output:\n${getOutput()}`,
+    );
+}
+
+afterEach(() => {
+    while (tempDirs.length > 0) {
+        const dir = tempDirs.pop();
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+describe("real PTY smoke tests", () => {
+    test("amulets --login masks PAT input in raw mode and cancels cleanly on Ctrl-C", async () => {
+        if (process.platform === "win32") return;
+        const xdg = makeTempDir("amulets-pty-login-");
+        let output = "";
+        const proc = Bun.spawn([process.execPath, ENTRY, "--login"], {
+            cwd: ROOT,
+            env: {
+                ...process.env,
+                TERM: "xterm-256color",
+                NO_COLOR: "1",
+                XDG_CONFIG_HOME: join(xdg, "config"),
+                XDG_CACHE_HOME: join(xdg, "cache"),
+                XDG_STATE_HOME: join(xdg, "state"),
+                AMULETS_GITHUB_CLIENT_ID: "",
+                GITHUB_TOKEN: "",
+                GH_TOKEN: "",
+            },
+            terminal: {
+                cols: 80,
+                rows: 24,
+                data(_term, data) {
+                    output += new TextDecoder().decode(data);
+                },
+            },
+        });
+
+        try {
+            await waitForOutput(
+                () => output,
+                "Enter GitHub Personal Access Token: ",
+            );
+            proc.terminal?.write("ghp_secret_123");
+            await Bun.sleep(50);
+
+            proc.terminal?.write("\x03");
+            const code = await proc.exited;
+            expect(code).toBe(1);
+            expect(output).toContain("Cancelled.");
+            expect(output).not.toContain("ghp_secret_123");
+        } finally {
+            try {
+                proc.kill("SIGKILL");
+            } catch {
+                // Already exited.
+            }
+            proc.terminal?.close();
+        }
+    });
+
+    test("createCliRenderer + mountAmuletsUI enters and exits alt-screen cleanly on q", async () => {
+        if (process.platform === "win32") return;
+        const script = `
+import { createCliRenderer } from "@opentui/core";
+import { mountAmuletsUI } from "./src/ui/index.ts";
+
+const renderer = await createCliRenderer({
+    exitOnCtrlC: false,
+    screenMode: "alternate-screen",
+    useMouse: true,
+});
+try {
+    mountAmuletsUI(renderer, {
+        config: { cloneDir: "/tmp/amulets-pty", protocol: "https", shallow: false },
+        initialSession: { token: "t", login: "octocat", source: "env" },
+        initialRepos: [{
+            fullName: "acme/widget",
+            name: "widget",
+            owner: "acme",
+            description: "PTY smoke repo",
+            language: "TypeScript",
+            stars: 42,
+            cloneUrl: "https://github.com/acme/widget.git",
+            sshUrl: "git@github.com:acme/widget.git",
+            pushedAt: "2026-01-01T00:00:00Z",
+            archived: false,
+            isPrivate: false,
+        }],
+        refreshOnStart: false,
+        deps: {
+            discoverLocalRepos: () => new Map(),
+            saveConfig: () => {},
+            readGhToken: async () => null,
+            recordHistory: () => [],
+        },
+        onExit: () => {
+            renderer.destroy();
+        },
+    });
+    await renderer.closed;
+} finally {
+    renderer.destroy();
+}
+`;
+        let output = "";
+        const proc = Bun.spawn([process.execPath, "-e", script], {
+            cwd: ROOT,
+            env: {
+                ...process.env,
+                TERM: "xterm-256color",
+                NO_COLOR: "1",
+            },
+            terminal: {
+                cols: 80,
+                rows: 24,
+                data(_term, data) {
+                    output += new TextDecoder().decode(data);
+                },
+            },
+        });
+
+        try {
+            await waitForOutput(() => output, "acme/widget");
+            expect(output).toContain("\x1b[?1049h");
+
+            proc.terminal?.write("q");
+            const code = await proc.exited;
+            expect(code).toBe(0);
+            expect(output).toContain("\x1b[?1049l");
+        } finally {
+            try {
+                proc.kill("SIGKILL");
+            } catch {
+                // Already exited.
+            }
+            proc.terminal?.close();
+        }
+    });
+});

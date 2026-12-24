@@ -1641,4 +1641,46 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("clicking or dragging list rows selects the row without starting text selection", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 80,
+            height: 12,
+            clock,
+        });
+        const repos = makeRepos(5);
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            await setup.mockMouse.drag(4, 2, 18, 2);
+            await setup.renderOnce();
+
+            expect(setup.renderer.getSelection()).toBeNull();
+            expect(setup.captureCharFrame()).toContain("❯   org-1/repo-1");
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

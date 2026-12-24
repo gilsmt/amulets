@@ -268,49 +268,78 @@ export async function openInBrowser(
     proc.unref();
 }
 
+const CLIPBOARD_TIMEOUT_MS = 2_000;
+
 interface ClipboardCommandOptions {
     env?: Record<string, string | undefined>;
     which?: (bin: string) => string | null;
     platform?: NodeJS.Platform;
 }
 
-export function buildClipboardCommand(
+export function buildClipboardCommands(
     options: ClipboardCommandOptions = {},
-): string[] | null {
+): string[][] {
     const env = options.env ?? process.env;
     const which = options.which ?? ((bin) => Bun.which(bin));
     const platform = options.platform ?? process.platform;
 
     if (platform === "darwin") {
-        return which("pbcopy") ? ["pbcopy"] : null;
+        return which("pbcopy") ? [["pbcopy"]] : [];
     }
     if (platform === "win32") {
-        return which("clip") ? ["clip"] : null;
+        return which("clip") ? [["clip"]] : [];
     }
+    const commands: string[][] = [];
     if (env.WAYLAND_DISPLAY && which("wl-copy")) {
-        return ["wl-copy"];
+        commands.push(["wl-copy"]);
     }
     if (env.DISPLAY) {
-        if (which("xclip")) return ["xclip", "-selection", "clipboard"];
-        if (which("xsel")) return ["xsel", "--clipboard", "--input"];
+        if (which("xclip")) commands.push(["xclip", "-selection", "clipboard"]);
+        if (which("xsel")) commands.push(["xsel", "--clipboard", "--input"]);
     }
-    return null;
+    return commands;
+}
+
+export function buildClipboardCommand(
+    options: ClipboardCommandOptions = {},
+): string[] | null {
+    return buildClipboardCommands(options)[0] ?? null;
 }
 
 export async function copyToSystemClipboard(
     text: string,
-    options?: ClipboardCommandOptions,
+    options?: ClipboardCommandOptions & { timeoutMs?: number },
 ): Promise<boolean> {
-    const argv = buildClipboardCommand(options);
-    if (!argv) return false;
-    try {
-        const proc = Bun.spawn(argv, {
-            stdin: new TextEncoder().encode(text),
-            stdout: "ignore",
-            stderr: "ignore",
-        });
-        return (await proc.exited) === 0;
-    } catch {
-        return false;
+    const commands = buildClipboardCommands(options);
+    if (commands.length === 0) return false;
+    const payload = new TextEncoder().encode(text);
+    const timeoutMs = options?.timeoutMs ?? CLIPBOARD_TIMEOUT_MS;
+
+    for (const argv of commands) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+            const proc = Bun.spawn(argv, {
+                stdin: payload,
+                stdout: "ignore",
+                stderr: "ignore",
+                env: process.env,
+            });
+            let timedOut = false;
+            timer = setTimeout(() => {
+                timedOut = true;
+                try {
+                    proc.kill("SIGKILL");
+                } catch {
+                    // Process already exited.
+                }
+            }, timeoutMs);
+            const code = await proc.exited;
+            if (!timedOut && code === 0) return true;
+        } catch {
+            // Try the next clipboard backend if available.
+        } finally {
+            if (timer !== null) clearTimeout(timer);
+        }
     }
+    return false;
 }

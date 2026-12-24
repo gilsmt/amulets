@@ -22,17 +22,46 @@ export function readEnvToken(
     return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || null;
 }
 
-export async function readGhToken(): Promise<string | null> {
+const GH_TOKEN_TIMEOUT_MS = 5_000;
+
+export async function readGhToken(
+    timeoutMs: number = GH_TOKEN_TIMEOUT_MS,
+): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
         const proc = Bun.spawn(["gh", "auth", "token"], {
+            stdin: "ignore",
             stdout: "pipe",
             stderr: "ignore",
+            env: process.env,
         });
-        const text = (await new Response(proc.stdout).text()).trim();
-        const code = await proc.exited;
-        return code === 0 && text.length > 0 ? text : null;
+        const resultPromise = Promise.all([
+            new Response(proc.stdout).text(),
+            proc.exited,
+        ])
+            .then(([raw, code]) => {
+                const text = raw.trim();
+                return code === 0 && text.length > 0 ? text : null;
+            })
+            .catch(() => null);
+
+        const timeoutPromise = new Promise<null>((resolve) => {
+            timer = setTimeout(() => {
+                try {
+                    proc.kill("SIGKILL");
+                    proc.unref();
+                } catch {
+                    // Process already exited.
+                }
+                resolve(null);
+            }, timeoutMs);
+        });
+
+        return await Promise.race([resultPromise, timeoutPromise]);
     } catch {
         return null;
+    } finally {
+        if (timer !== null) clearTimeout(timer);
     }
 }
 
