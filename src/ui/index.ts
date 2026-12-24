@@ -634,6 +634,7 @@ export function mountAmuletsUI(
             if (state.query.length > 0 || state.localOnly) {
                 state.query = "";
                 state.localOnly = false;
+                state.status = null;
                 recomputeFilter(state, getListHeight());
                 render();
             } else {

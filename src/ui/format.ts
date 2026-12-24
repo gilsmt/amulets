@@ -255,7 +255,7 @@ export function formatStaticView(
             t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
             "",
             t`  ${fg(theme.text)("1. Open:")}  ${bold(fg(theme.text)(state.mode.device.verificationUri))}`,
-            t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(state.mode.device.userCode))}`,
+            t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
             "",
             t`  ${mutedText("Waiting for browser authorization… (Esc to cancel)", theme)}`,
         ];
@@ -374,7 +374,10 @@ export function formatPromptBar(
     const remaining = Math.max(10, safeWidth - queryPrefixWidth);
 
     if (state.status) {
-        const text = truncate(` ${state.status.text}`, remaining);
+        const text = truncate(
+            ` ${sanitizeRemoteText(state.status.text)}`,
+            remaining,
+        );
         const styled =
             state.status.tone === "ok"
                 ? fg(theme.green)(text)

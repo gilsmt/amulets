@@ -1577,4 +1577,68 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("sanitizes ANSI/OSC escapes in status banners and clears status when Esc clears filters", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 120,
+            height: 10,
+            clock,
+        });
+        const repos = makeRepos(2);
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+        ]);
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                initialLocalOnly: true,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    pullLocalRepo: async () => {
+                        throw new Error(
+                            "remote:\x1b[31m boom\x1b]8;;https://evil.example\x07!\x1b]8;;\x07\x07",
+                        );
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("u");
+            await flushAsync();
+            await setup.renderOnce();
+
+            const errFrame = setup.captureCharFrame();
+            expect(errFrame).toContain(
+                "Pull failed (org-0/repo-0): remote: boom!",
+            );
+            expect(errFrame).not.toContain("evil.example");
+            expect(errFrame).not.toContain("\x1b");
+
+            // Pressing Esc clears localOnly AND clears the stale status banner.
+            setup.mockInput.pressEscape();
+            clock.advance(60);
+            await setup.renderOnce();
+            const clearedFrame = setup.captureCharFrame();
+            expect(clearedFrame).not.toContain("Pull failed");
+            expect(clearedFrame).toContain("[o] github");
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

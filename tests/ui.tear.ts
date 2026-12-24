@@ -61,6 +61,10 @@ interface PendingClone {
     deferred: Deferred<string>;
 }
 
+interface PendingPull {
+    deferred: Deferred<"updated" | "up-to-date">;
+}
+
 interface AppInstance {
     setup: TestRendererSetup;
     clock: ManualClock;
@@ -68,10 +72,12 @@ interface AppInstance {
     clonedByDir: Map<string, Map<string, string>>;
     pendingSyncs: PendingSync[];
     pendingClones: PendingClone[];
+    pendingPulls: PendingPull[];
     nextSyncId: number;
     deletedCount: number;
     openedCount: number;
     browserCount: number;
+    copiedCount: number;
     exited: boolean;
 }
 
@@ -93,12 +99,17 @@ type Act =
     | { op: "toggleProtocol" }
     | { op: "openEditor" }
     | { op: "openBrowser" }
+    | { op: "copySelected" }
+    | { op: "pullSelected" }
+    | { op: "cycleSort" }
     | { op: "toggleLocalOnly" }
     | { op: "deliverSyncPage" }
     | { op: "finishSync" }
     | { op: "failSync" }
     | { op: "finishClone" }
     | { op: "failClone" }
+    | { op: "finishPull" }
+    | { op: "failPull" }
     | { op: "openAuth" }
     | { op: "openPat" }
     | { op: "typePat"; text: string };
@@ -114,9 +125,11 @@ interface Snap {
     actualClonedInDir: number;
     pendingSyncs: number;
     pendingClones: number;
+    pendingPulls: number;
     deletedCount: number;
     openedCount: number;
     browserCount: number;
+    copiedCount: number;
     frameHasSecret: boolean;
     exited: boolean;
 }
@@ -158,6 +171,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
         ]);
         const pendingSyncs: PendingSync[] = [];
         const pendingClones: PendingClone[] = [];
+        const pendingPulls: PendingPull[] = [];
 
         const base = {
             setup,
@@ -165,10 +179,12 @@ const appHost = host<AppInstance, Act, null, Snap>({
             clonedByDir,
             pendingSyncs,
             pendingClones,
+            pendingPulls,
             nextSyncId: 1,
             deletedCount: 0,
             openedCount: 0,
             browserCount: 0,
+            copiedCount: 0,
             exited: false,
         };
 
@@ -228,6 +244,11 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     });
                     return d.promise;
                 },
+                pullLocalRepo: () => {
+                    const d = deferred<"updated" | "up-to-date">();
+                    pendingPulls.push({ deferred: d });
+                    return d.promise;
+                },
                 deleteLocalRepo: async (cloneDir, targetPath) => {
                     const map = getDirMap(base, cloneDir);
                     for (const [k, v] of map) {
@@ -251,6 +272,10 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 },
                 openInBrowser: async () => {
                     base.browserCount++;
+                },
+                copyToClipboard: async () => {
+                    base.copiedCount++;
+                    return true;
                 },
                 recordHistory: () => [],
             },
@@ -317,6 +342,15 @@ const appHost = host<AppInstance, Act, null, Snap>({
             case "openBrowser":
                 app.setup.mockInput.pressKey("o");
                 break;
+            case "copySelected":
+                app.setup.mockInput.pressKey("y");
+                break;
+            case "pullSelected":
+                app.setup.mockInput.pressKey("u");
+                break;
+            case "cycleSort":
+                app.setup.mockInput.pressKey("s");
+                break;
             case "toggleLocalOnly":
                 app.setup.mockInput.pressKey("l");
                 break;
@@ -366,6 +400,20 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 }
                 break;
             }
+            case "finishPull": {
+                const pull = app.pendingPulls.shift();
+                if (pull) {
+                    pull.deferred.resolve("updated");
+                }
+                break;
+            }
+            case "failPull": {
+                const pull = app.pendingPulls.shift();
+                if (pull) {
+                    pull.deferred.reject(new Error("not fast-forward"));
+                }
+                break;
+            }
             case "openAuth":
                 app.setup.mockInput.pressKey("a");
                 break;
@@ -390,9 +438,11 @@ const appHost = host<AppInstance, Act, null, Snap>({
             actualClonedInDir: getDirMap(app, st.cloneDir).size,
             pendingSyncs: app.pendingSyncs.length,
             pendingClones: app.pendingClones.length,
+            pendingPulls: app.pendingPulls.length,
             deletedCount: app.deletedCount,
             openedCount: app.openedCount,
             browserCount: app.browserCount,
+            copiedCount: app.copiedCount,
             frameHasSecret: frame.includes(SECRET_PAT),
             exited: app.exited,
         };
@@ -424,6 +474,9 @@ export default test<Act, State, { app: typeof appHost }>({
                 choice({ op: "toggleProtocol" }),
                 choice({ op: "openEditor" }),
                 choice({ op: "openBrowser" }),
+                choice({ op: "copySelected" }),
+                choice({ op: "pullSelected" }, 2),
+                choice({ op: "cycleSort" }, 2),
                 choice({ op: "toggleLocalOnly" }, 2),
                 choice({ op: "openAuth" }),
             );
@@ -474,6 +527,12 @@ export default test<Act, State, { app: typeof appHost }>({
             list.push(
                 choice({ op: "finishClone" }, 2),
                 choice({ op: "failClone" }),
+            );
+        }
+        if (s.pendingPulls > 0) {
+            list.push(
+                choice({ op: "finishPull" }, 2),
+                choice({ op: "failPull" }),
             );
         }
 

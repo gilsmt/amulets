@@ -131,7 +131,6 @@ export async function fetchViewerLogin(
     if (!login) {
         throw new Error("GitHub response missing user login");
     }
-    saveCachedSession(token, login);
     return login;
 }
 
@@ -145,6 +144,7 @@ export async function authenticateAndSaveToken(
         throw new Error("Authentication cancelled");
     }
     await saveKeychainToken(token);
+    saveCachedSession(token, login);
     return { token, login, source: "keychain" };
 }
 

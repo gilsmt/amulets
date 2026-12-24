@@ -622,6 +622,9 @@ export async function pullLocalRepo(
             );
         }
         const afterHead = await readGitHead(realTarget, env, signal);
+        if (signal?.aborted) {
+            throw new Error("Pull cancelled");
+        }
         return beforeHead !== null && beforeHead === afterHead
             ? "up-to-date"
             : "updated";
