@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { getCachePath, writeTextAtomic } from "./config.ts";
 import { isSafeGitUrl, parseGitHubSlugFromRemoteUrl } from "./git.ts";
+import { isValidGitHubRepo } from "./github.ts";
 import type { StarCache, StarredRepo } from "./types.ts";
 
 export const CACHE_TTL_MS = 60 * 60 * 1000;
@@ -39,18 +40,7 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
     ) {
         return null;
     }
-    if (
-        !owner ||
-        !name ||
-        owner === "." ||
-        owner === ".." ||
-        name === "." ||
-        name === ".." ||
-        owner.includes("/") ||
-        owner.includes("\\") ||
-        name.includes("/") ||
-        name.includes("\\")
-    ) {
+    if (!isValidGitHubRepo(owner, name)) {
         return null;
     }
     const expectedSlug = `${owner}/${name}`.toLowerCase();

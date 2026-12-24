@@ -110,18 +110,22 @@ export async function fetchGitHubJson<T>(
     return (await res.json()) as T;
 }
 
+export function isValidGitHubRepo(owner: string, name: string): boolean {
+    return (
+        SAFE_REPO_SEGMENT_RE.test(owner) &&
+        SAFE_REPO_SEGMENT_RE.test(name) &&
+        owner !== "." &&
+        owner !== ".." &&
+        name !== "." &&
+        name !== ".."
+    );
+}
+
 export function getRepoWebUrl(
     repo: Pick<StarredRepo, "owner" | "name">,
 ): string {
     const { owner, name } = repo;
-    if (
-        !SAFE_REPO_SEGMENT_RE.test(owner) ||
-        !SAFE_REPO_SEGMENT_RE.test(name) ||
-        owner === "." ||
-        owner === ".." ||
-        name === "." ||
-        name === ".."
-    ) {
+    if (!isValidGitHubRepo(owner, name)) {
         throw new Error(`Invalid GitHub repository: ${owner}/${name}`);
     }
     return `https://github.com/${owner}/${name}`;

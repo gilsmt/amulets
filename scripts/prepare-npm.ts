@@ -214,7 +214,7 @@ writeJson(join(mainDir, "package.json"), {
         "terminal",
     ],
     bin: {
-        amulets: "./bin/amulets.js",
+        amulets: "bin/amulets.js",
     },
     files: ["bin", "README.md", "LICENSE"],
     engines: {

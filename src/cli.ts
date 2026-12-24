@@ -5,7 +5,6 @@ import {
     clearCachedSession,
     deleteKeychainToken,
     pollDeviceToken,
-    readSecretLine,
     requestDeviceCode,
     resolveAuthSession,
     resolveClientId,
@@ -26,7 +25,7 @@ import {
     safeRepoTargetPath,
     scanLocalRepos,
 } from "./git.ts";
-import { fetchAllStarredRepos, getRepoWebUrl } from "./github.ts";
+import { fetchAllStarredRepos, isValidGitHubRepo } from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
 
@@ -270,9 +269,71 @@ function parseRepoSlug(
             `Invalid repository "${raw}". Expected <owner/repo>.\n  Example: amulets ${command} trycompai/comp`,
         );
     }
-    // Reuse getRepoWebUrl to validate safe GitHub owner/repo path segments.
-    getRepoWebUrl({ owner, name });
+    if (!isValidGitHubRepo(owner, name)) {
+        throw new Error(`Invalid GitHub repository: ${owner}/${name}`);
+    }
     return { owner, name, fullName: `${owner}/${name}` };
+}
+
+async function readSecretLine(promptLabel: string): Promise<string> {
+    if (!process.stdin.isTTY) {
+        return (prompt(promptLabel) ?? "").trim();
+    }
+    process.stdout.write(`${promptLabel} `);
+    return new Promise((resolve, reject) => {
+        const stdin = process.stdin;
+        const prevRaw = stdin.isRaw;
+        stdin.setRawMode(true);
+        stdin.resume();
+        let value = "";
+
+        const cleanup = () => {
+            stdin.off("data", onData);
+            stdin.off("end", onEnd);
+            stdin.setRawMode(Boolean(prevRaw));
+            stdin.pause();
+        };
+
+        const onEnd = () => {
+            cleanup();
+            process.stdout.write("\n");
+            resolve(value.trim());
+        };
+
+        const onData = (chunk: Buffer) => {
+            for (const ch of chunk.toString("utf8")) {
+                if (ch === "\u0003") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    reject(new Error("Cancelled."));
+                    return;
+                }
+                if (ch === "\u0004") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    if (value.length === 0) {
+                        reject(new Error("Cancelled."));
+                    } else {
+                        resolve(value.trim());
+                    }
+                    return;
+                }
+                if (ch === "\r" || ch === "\n") {
+                    cleanup();
+                    process.stdout.write("\n");
+                    resolve(value.trim());
+                    return;
+                }
+                if (ch === "\u007f" || ch === "\b") {
+                    if (value.length > 0) value = value.slice(0, -1);
+                    continue;
+                }
+                value += ch;
+            }
+        };
+        stdin.on("data", onData);
+        stdin.once("end", onEnd);
+    });
 }
 
 function parseDirFlag(
