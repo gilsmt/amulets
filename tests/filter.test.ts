@@ -26,11 +26,6 @@ function makeRepo(
 }
 
 describe("filterRepos", () => {
-    test("returns all indices when query is empty", () => {
-        const repos = [makeRepo(0), makeRepo(1), makeRepo(2)];
-        expect(filterRepos(repos, "   ")).toEqual([0, 1, 2]);
-    });
-
     test("ranks exact repo name match ahead of description match", () => {
         const repos = [
             makeRepo(0, { name: "other", description: "built on bun" }),

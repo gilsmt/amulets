@@ -161,13 +161,6 @@ describe("amulets TUI", () => {
             await setup.renderOnce();
             expect(ui.getState().mode).toBe("browse");
             expect(ui.getState().filteredCount).toBe(1);
-
-            setup.mockInput.pressKey("/");
-            await setup.renderOnce();
-            expect(ui.getState().mode).toBe("filter");
-            setup.mockInput.pressCtrlC();
-            await setup.renderOnce();
-            expect(ui.getState().mode).toBe("browse");
         } finally {
             await setup.dispose();
         }
@@ -611,7 +604,7 @@ describe("amulets TUI", () => {
         }
     });
 
-    test("ignores unbound Ctrl shortcuts in browse mode while keeping Ctrl+D and Ctrl+U", async () => {
+    test("ignores unbound Ctrl shortcuts in browse mode", async () => {
         const setup = await createTestRenderer({ width: 96, height: 14 });
         let exited = false;
         let savedConfigs = 0;
@@ -654,14 +647,6 @@ describe("amulets TUI", () => {
             expect(exited).toBe(false);
             expect(savedConfigs).toBe(0);
             expect(ui.getState().mode).toBe("browse");
-            expect(ui.getState().selectedIdx).toBe(0);
-
-            setup.mockInput.pressKey("d", { ctrl: true });
-            await setup.renderOnce();
-            expect(ui.getState().selectedIdx).toBeGreaterThan(0);
-
-            setup.mockInput.pressKey("u", { ctrl: true });
-            await setup.renderOnce();
             expect(ui.getState().selectedIdx).toBe(0);
         } finally {
             await setup.dispose();

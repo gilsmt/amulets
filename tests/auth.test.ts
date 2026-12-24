@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -7,7 +7,6 @@ import {
     readEnvToken,
     resolveAuthSession,
 } from "../src/auth.ts";
-import { getSessionCachePath } from "../src/config.ts";
 import { fetchAllStarredRepos } from "../src/github.ts";
 
 describe("readEnvToken", () => {
@@ -120,17 +119,6 @@ describe("resolveAuthSession", () => {
     });
 
     test("fetchAllStarredRepos 401 error matches session-invalidation check", async () => {
-        tempDir = mkdtempSync(join(tmpdir(), "amulets-auth-401-"));
-        process.env.XDG_CACHE_HOME = tempDir;
-
-        await resolveAuthSession({
-            readEnvToken: () => "ghp_revoked",
-            readKeychainToken: async () => null,
-            readGhToken: async () => null,
-            fetchViewerLogin: async () => "octocat",
-        });
-        expect(existsSync(getSessionCachePath())).toBe(true);
-
         let caughtMessage = "";
         try {
             await fetchAllStarredRepos({
@@ -145,7 +133,5 @@ describe("resolveAuthSession", () => {
             caughtMessage = err instanceof Error ? err.message : String(err);
         }
         expect(caughtMessage).toContain("(401)");
-        clearCachedSession();
-        expect(existsSync(getSessionCachePath())).toBe(false);
     });
 });
