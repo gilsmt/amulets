@@ -28,6 +28,7 @@ import {
     getRepoTargetPath,
     isSafeGitUrl,
     parseGitHubSlugFromRemoteUrl,
+    pullLocalRepo,
     scanLocalRepos,
 } from "../src/git.ts";
 import { fetchAllStarredRepos } from "../src/github.ts";
@@ -851,6 +852,140 @@ exec sleep 30
             } else {
                 process.env.PATH = prevPath;
             }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test("pullLocalRepo runs git pull --ff-only with sanitized env, auth header, and HEAD-based status", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-git-pull-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const repoPath = join(cloneDir, "acme", "widget");
+        const logPath = join(root, "git.log");
+        const headPath = join(root, "head.txt");
+        const modePath = join(root, "mode.txt");
+        const shimPath = join(binDir, "git");
+        const prevPath = process.env.PATH;
+        const prevGitDir = process.env.GIT_DIR;
+        const prevGitWorkTree = process.env.GIT_WORK_TREE;
+
+        mkdirSync(binDir, { recursive: true });
+        createFakeGitRepo(repoPath, "https://github.com/acme/widget.git");
+        writeFileSync(
+            headPath,
+            "1111111111111111111111111111111111111111",
+            "utf8",
+        );
+        writeFileSync(modePath, "up-to-date", "utf8");
+        writeFileSync(
+            shimPath,
+            `#!/bin/sh
+set -eu
+cwd=""
+if [ "$1" = "-C" ]; then
+  cwd="$2"
+  shift 2
+fi
+cmd="$1"
+shift
+if [ "$cmd" = "rev-parse" ]; then
+  if [ "$1" = "--show-toplevel" ]; then
+    printf '%s\\n%s/.git\\n%s/.git\\n' "$cwd" "$cwd" "$cwd"
+    exit 0
+  fi
+  cat "${headPath}"
+  printf '\\n'
+  exit 0
+fi
+if [ "$cmd" = "pull" ]; then
+  {
+    printf 'ARGS=pull %s\\n' "$*"
+    printf 'KEY0=%s\\n' "\${GIT_CONFIG_KEY_0:-}"
+    printf 'GIT_DIR=%s\\n' "\${GIT_DIR:-}"
+    printf 'GIT_WORK_TREE=%s\\n' "\${GIT_WORK_TREE:-}"
+  } > "${logPath}"
+  if [ "$(cat "${modePath}")" = "up-to-date" ]; then
+    printf 'Déjà à jour.\\n'
+  else
+    printf '2222222222222222222222222222222222222222' > "${headPath}"
+    printf 'Updating 111..222\\n'
+  fi
+  exit 0
+fi
+exit 1
+`,
+            "utf8",
+        );
+        chmodSync(shimPath, 0o755);
+        process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+        process.env.GIT_DIR = join(root, "evil-git-dir");
+        process.env.GIT_WORK_TREE = root;
+
+        try {
+            const first = await pullLocalRepo(
+                cloneDir,
+                repoPath,
+                undefined,
+                "ghp_secret",
+            );
+            expect(first).toBe("up-to-date");
+            const log = readFileSync(logPath, "utf8");
+            expect(log).toContain("ARGS=pull --ff-only --progress");
+            expect(log).toContain("KEY0=http.https://github.com/.extraheader");
+            expect(log).toContain("GIT_DIR=\n");
+            expect(log).toContain("GIT_WORK_TREE=\n");
+
+            writeFileSync(modePath, "updated", "utf8");
+            const second = await pullLocalRepo(cloneDir, repoPath);
+            expect(second).toBe("updated");
+
+            // Refuses paths outside cloneDir.
+            await expect(pullLocalRepo(cloneDir, root)).rejects.toThrow();
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            if (prevGitDir === undefined) {
+                delete process.env.GIT_DIR;
+            } else {
+                process.env.GIT_DIR = prevGitDir;
+            }
+            if (prevGitWorkTree === undefined) {
+                delete process.env.GIT_WORK_TREE;
+            } else {
+                process.env.GIT_WORK_TREE = prevGitWorkTree;
+            }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test("pullLocalRepo rejects a contained repo whose core.worktree points outside cloneDir", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-worktree-escape-"));
+        const cloneDir = join(root, "clones");
+        const outsideDir = join(root, "outside");
+        const repoPath = join(cloneDir, "acme", "escape");
+        mkdirSync(outsideDir, { recursive: true });
+        mkdirSync(repoPath, { recursive: true });
+
+        try {
+            const init = Bun.spawnSync(["git", "init", "-q", repoPath]);
+            expect(init.exitCode).toBe(0);
+            const cfg = Bun.spawnSync([
+                "git",
+                "-C",
+                repoPath,
+                "config",
+                "core.worktree",
+                outsideDir,
+            ]);
+            expect(cfg.exitCode).toBe(0);
+
+            await expect(pullLocalRepo(cloneDir, repoPath)).rejects.toThrow(
+                /outside/,
+            );
+        } finally {
             rmSync(root, { recursive: true, force: true });
         }
     });

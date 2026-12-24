@@ -1109,4 +1109,224 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("supports clipboard copy (y), fast-forward pull (u), sort cycling (s), and archived/private badges", async () => {
+        const setup = await createTestRenderer({ width: 120, height: 14 });
+        const repos: StarredRepo[] = [
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "org/first",
+                owner: "org",
+                name: "first",
+                stars: 10,
+                pushedAt: "2026-01-01T00:00:00Z",
+                isArchived: true,
+            },
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "org/popular",
+                owner: "org",
+                name: "popular",
+                stars: 9000,
+                pushedAt: "2026-02-01T00:00:00Z",
+                isPrivate: true,
+            },
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "org/recent",
+                owner: "org",
+                name: "recent",
+                stars: 50,
+                pushedAt: "2026-09-01T00:00:00Z",
+            },
+        ];
+        const local = new Map<string, string>([
+            ["org/first", "/tmp/amulets-ui-test/org/first"],
+        ]);
+        const copied: string[] = [];
+        const pulled: string[] = [];
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    copyToClipboard: async (text) => {
+                        copied.push(text);
+                        return true;
+                    },
+                    pullLocalRepo: async (_dir, targetPath) => {
+                        pulled.push(targetPath);
+                        return "updated";
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            // Prompt bar shows [archived] badge for first repo.
+            expect(setup.captureCharFrame()).toContain("[archived]");
+
+            // y on cloned repo copies local path.
+            setup.mockInput.pressKey("y");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(copied).toEqual(["/tmp/amulets-ui-test/org/first"]);
+            expect(setup.captureCharFrame()).toContain("Copied");
+
+            // u on cloned repo pulls updates.
+            setup.mockInput.pressKey("u");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(pulled).toEqual(["/tmp/amulets-ui-test/org/first"]);
+            expect(setup.captureCharFrame()).toContain("Updated org/first.");
+
+            // Move to uncloned private repo: y copies GitHub URL, u warns to clone first.
+            setup.mockInput.pressKey("j");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain("[private]");
+
+            setup.mockInput.pressKey("y");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(copied[1]).toBe("https://github.com/org/popular");
+
+            setup.mockInput.pressKey("u");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Clone org/popular first",
+            );
+
+            // s cycles sort mode: starred -> stars -> pushed -> starred.
+            setup.mockInput.pressKey("s");
+            await setup.renderOnce();
+            expect(ui.getState().sortMode).toBe("stars");
+            expect(setup.captureCharFrame()).toContain("by stars");
+
+            setup.mockInput.pressKey("s");
+            await setup.renderOnce();
+            expect(ui.getState().sortMode).toBe("pushed");
+            expect(setup.captureCharFrame()).toContain("by pushed");
+
+            setup.mockInput.pressKey("s");
+            await setup.renderOnce();
+            expect(ui.getState().sortMode).toBe("starred");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("applies initialQuery and initialLocalOnly on first render and keeps narrow prompt actions visible", async () => {
+        const setup = await createTestRenderer({ width: 60, height: 10 });
+        const repos: StarredRepo[] = [
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "trycompai/comp",
+                owner: "trycompai",
+                name: "comp",
+                description: "compliance",
+                isArchived: true,
+                isPrivate: true,
+            },
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "acme/zig-cli",
+                owner: "acme",
+                name: "zig-cli",
+                description: "zig tool",
+            },
+        ];
+        const local = new Map<string, string>([
+            ["trycompai/comp", "/tmp/amulets-ui-test/trycompai/comp"],
+        ]);
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                initialQuery: "zig",
+                initialLocalOnly: true,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    detectEditor: () => null,
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            // Neither repo is both local AND matching "zig".
+            expect(ui.getState().filteredCount).toBe(0);
+            expect(setup.captureCharFrame()).toContain(
+                'No local repositories match "zig"',
+            );
+
+            // Clearing query leaves local archived+private repo selected at width 60:
+            // badges omit gracefully so [↵] delete stays visible without overflow.
+            setup.mockInput.pressKey("l");
+            await setup.renderOnce();
+            expect(ui.getState().filteredCount).toBe(1);
+            // Toggle back to unfiltered browse on local repo to inspect width-60 prompt bar.
+            const setupNarrow = await createTestRenderer({
+                width: 60,
+                height: 10,
+            });
+            try {
+                mountAmuletsUI(setupNarrow.renderer, {
+                    config: {
+                        cloneDir: "/tmp/amulets-ui-test",
+                        protocol: "https",
+                        shallow: false,
+                    },
+                    initialSession: {
+                        token: "test-token",
+                        login: "octocat",
+                        source: "env",
+                    },
+                    initialRepos: repos,
+                    refreshOnStart: false,
+                    deps: {
+                        discoverLocalRepos: () => new Map(local),
+                        detectEditor: () => null,
+                        saveConfig: () => {},
+                        readGhToken: async () => null,
+                        recordHistory: () => [],
+                    },
+                });
+                await setupNarrow.renderOnce();
+                const frame = setupNarrow.captureCharFrame();
+                expect(frame).toContain("[↵] delete");
+                expect(frame).toContain("[o] github");
+            } finally {
+                await setupNarrow.dispose();
+            }
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

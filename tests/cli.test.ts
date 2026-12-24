@@ -381,4 +381,28 @@ describe("CLI for agents", () => {
         );
         expect(retry.stdout).toContain("Not cloned locally");
     });
+
+    test("forwards --local and --filter into interactive TUI launch", async () => {
+        const received: Array<{
+            initialQuery?: string;
+            initialLocalOnly?: boolean;
+        }> = [];
+        const mock = createMockCli({
+            isStdinTTY: true,
+            isStdoutTTY: true,
+            launchTui: async (opts) => {
+                received.push({
+                    initialQuery: opts.initialQuery,
+                    initialLocalOnly: opts.initialLocalOnly,
+                });
+            },
+        });
+        expect(await runCli(["--local", "--filter", "zig"], mock.deps)).toBe(0);
+        expect(received).toEqual([
+            {
+                initialQuery: "zig",
+                initialLocalOnly: true,
+            },
+        ]);
+    });
 });

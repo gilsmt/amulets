@@ -1,5 +1,6 @@
 import {
     authenticateAndSaveToken,
+    clearCachedSession,
     deleteKeychainToken,
     fetchViewerLogin,
     pollDeviceToken,
@@ -15,11 +16,13 @@ import {
     discoverLocalRepos,
     findLocalRepoPath,
     matchLocalRepos,
+    pullLocalRepo,
     safeRepoTargetPath,
 } from "../git.ts";
 import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
 import { recordHistory } from "../history.ts";
 import {
+    copyToSystemClipboard,
     detectEditor,
     openInBrowser,
     openInEditor,
@@ -43,6 +46,7 @@ import {
 export interface AmuletsDeps {
     fetchStars: typeof fetchAllStarredRepos;
     cloneRepo: typeof cloneRepo;
+    pullLocalRepo: typeof pullLocalRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
     discoverLocalRepos: typeof discoverLocalRepos;
     findLocalRepoPath: typeof findLocalRepoPath;
@@ -59,12 +63,14 @@ export interface AmuletsDeps {
     detectEditor: () => EditorCommand | null;
     openInEditor: typeof openInEditor;
     openInBrowser: typeof openInBrowser;
+    copyToClipboard: (text: string) => Promise<boolean>;
     recordHistory: typeof recordHistory;
 }
 
 export const defaultDeps: AmuletsDeps = {
     fetchStars: fetchAllStarredRepos,
     cloneRepo,
+    pullLocalRepo,
     deleteLocalRepo,
     discoverLocalRepos,
     findLocalRepoPath,
@@ -81,6 +87,7 @@ export const defaultDeps: AmuletsDeps = {
     detectEditor: () => detectEditor(),
     openInEditor,
     openInBrowser,
+    copyToClipboard: copyToSystemClipboard,
     recordHistory,
 };
 
@@ -103,7 +110,7 @@ export function createUIActions(ctx: ActionsContext) {
     const { state, deps } = ctx;
     let authAbort: AbortController | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
-    const activeClones = new Set<AbortController>();
+    const activeGitOps = new Set<AbortController>();
 
     function enqueueKeychainOp<T>(fn: () => Promise<T>): Promise<T> {
         const result = pendingKeychainOp.then(fn, fn);
@@ -297,7 +304,11 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.sync === syncState) {
                 state.sync = null;
             }
-            setStatus(`Sync failed: ${errorMessage(err)}`, "error");
+            const msg = errorMessage(err);
+            if (msg.includes("(401)")) {
+                clearCachedSession();
+            }
+            setStatus(`Sync failed: ${msg}`, "error");
         } finally {
             if (!state.destroyed && state.sync === syncState) {
                 state.sync = null;
@@ -349,7 +360,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
 
         const cloneController = new AbortController();
-        activeClones.add(cloneController);
+        activeGitOps.add(cloneController);
         state.busyRepos.add(repo.fullName);
         setStatus(`Cloning ${repo.fullName}…`, "warn");
 
@@ -401,7 +412,70 @@ export function createUIActions(ctx: ActionsContext) {
                 "error",
             );
         } finally {
-            activeClones.delete(cloneController);
+            activeGitOps.delete(cloneController);
+            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+                ctx.render();
+            }
+        }
+    }
+
+    async function pullSelected(): Promise<void> {
+        const repo = getSelectedRepo(state);
+        if (!repo) return;
+        if (state.busyRepos.has(repo.fullName)) {
+            setStatus(`${repo.fullName} is already busy…`, "warn");
+            return;
+        }
+        const localPath = state.localRepos.get(repo.fullName);
+        if (!localPath) {
+            setStatus(
+                `Clone ${repo.fullName} first (press enter/space).`,
+                "warn",
+            );
+            return;
+        }
+
+        const pullController = new AbortController();
+        activeGitOps.add(pullController);
+        state.busyRepos.add(repo.fullName);
+        setStatus(`Pulling ${repo.fullName}…`, "warn");
+
+        let lastProgressAt = 0;
+        try {
+            const outcome = await deps.pullLocalRepo(
+                state.config.cloneDir,
+                localPath,
+                (line) => {
+                    if (state.destroyed) return;
+                    const now = Number(performance.now());
+                    if (now - lastProgressAt < 40) return;
+                    lastProgressAt = now;
+                    state.status = {
+                        text: `${repo.fullName}: ${line}`,
+                        tone: "warn",
+                    };
+                    ctx.renderPromptBar();
+                },
+                state.session?.token,
+                pullController.signal,
+            );
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            setStatus(
+                outcome === "up-to-date"
+                    ? `${repo.fullName} is already up to date.`
+                    : `Updated ${repo.fullName}.`,
+                "ok",
+            );
+        } catch (err) {
+            if (state.destroyed) return;
+            state.busyRepos.delete(repo.fullName);
+            setStatus(
+                `Pull failed (${repo.fullName}): ${errorMessage(err)}`,
+                "error",
+            );
+        } finally {
+            activeGitOps.delete(pullController);
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
                 ctx.render();
             }
@@ -528,6 +602,43 @@ export function createUIActions(ctx: ActionsContext) {
                         `Failed to open browser: ${errorMessage(err)}`,
                         "error",
                     );
+                }
+            });
+    }
+
+    function copySelected(): void {
+        const repo = getSelectedRepo(state);
+        if (!repo) return;
+        const localPath = state.localRepos.get(repo.fullName);
+        let target: string;
+        let display: string;
+        if (localPath) {
+            target = localPath;
+            display = formatShortPath(localPath);
+        } else {
+            try {
+                target = getRepoWebUrl(repo);
+                display = target;
+            } catch (err) {
+                setStatus(errorMessage(err), "error");
+                return;
+            }
+        }
+        void deps
+            .copyToClipboard(target)
+            .then((copied) => {
+                if (!state.destroyed) {
+                    setStatus(
+                        copied
+                            ? `Copied ${display}`
+                            : "Clipboard copy unavailable.",
+                        copied ? "ok" : "warn",
+                    );
+                }
+            })
+            .catch((err) => {
+                if (!state.destroyed) {
+                    setStatus(`Failed to copy: ${errorMessage(err)}`, "error");
                 }
             });
     }
@@ -678,6 +789,7 @@ export function createUIActions(ctx: ActionsContext) {
         state.localRepos.clear();
         state.query = "";
         state.localOnly = false;
+        state.sortMode = "starred";
         recomputeFilter(state, ctx.getListHeight());
         ctx.setMode({ kind: "browse" });
 
@@ -748,10 +860,10 @@ export function createUIActions(ctx: ActionsContext) {
     function abortAll(): void {
         cancelSync();
         cancelPendingAuth();
-        for (const controller of activeClones) {
+        for (const controller of activeGitOps) {
             controller.abort();
         }
-        activeClones.clear();
+        activeGitOps.clear();
     }
 
     return {
@@ -759,9 +871,11 @@ export function createUIActions(ctx: ActionsContext) {
         cancelPendingAuth,
         startSync,
         cloneOrRequestDelete,
+        pullSelected,
         confirmDelete,
         openSelectedInEditor,
         openSelectedInBrowser,
+        copySelected,
         openAuthMenu,
         useGhAuth,
         startDeviceFlow,

@@ -33,6 +33,10 @@ export function getCachePath(login: string): string {
     return join(getCacheDir(), `stars-${safeLogin}.json`);
 }
 
+export function getSessionCachePath(): string {
+    return join(getCacheDir(), "session.json");
+}
+
 export function getHistoryPath(): string {
     return join(xdgDir("XDG_STATE_HOME", ".local/state"), "history.json");
 }

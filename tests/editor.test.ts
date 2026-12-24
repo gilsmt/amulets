@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { getRepoWebUrl } from "../src/github.ts";
 import {
     buildBrowserCommand,
+    buildClipboardCommand,
     detectEditor,
     parseEditorCommand,
 } from "../src/system.ts";
@@ -138,6 +139,38 @@ describe("browser opener", () => {
         expect(() =>
             getRepoWebUrl({ owner: "../evil", name: "repo" }),
         ).toThrow();
+    });
+});
+
+describe("clipboard command builder", () => {
+    test("selects platform-appropriate clipboard command", () => {
+        expect(
+            buildClipboardCommand({
+                platform: "darwin",
+                which: (bin) => (bin === "pbcopy" ? "/usr/bin/pbcopy" : null),
+            }),
+        ).toEqual(["pbcopy"]);
+        expect(
+            buildClipboardCommand({
+                platform: "linux",
+                env: { WAYLAND_DISPLAY: "wayland-0" },
+                which: (bin) => (bin === "wl-copy" ? "/usr/bin/wl-copy" : null),
+            }),
+        ).toEqual(["wl-copy"]);
+        expect(
+            buildClipboardCommand({
+                platform: "linux",
+                env: { DISPLAY: ":0" },
+                which: (bin) => (bin === "xclip" ? "/usr/bin/xclip" : null),
+            }),
+        ).toEqual(["xclip", "-selection", "clipboard"]);
+        expect(
+            buildClipboardCommand({
+                platform: "linux",
+                env: {},
+                which: () => "/usr/bin/xclip",
+            }),
+        ).toBeNull();
     });
 });
 

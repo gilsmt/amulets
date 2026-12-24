@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { version as VERSION } from "../package.json" with { type: "json" };
 import {
     authenticateAndSaveToken,
+    clearCachedSession,
     deleteKeychainToken,
     pollDeviceToken,
     readSecretLine,
@@ -45,8 +46,8 @@ Options:
   --refresh           Force full refresh from GitHub (ignore cache)
   --print             Print starred owner/repo lines to stdout
   --json              Output JSON to stdout (with --print/--history/commands)
-  --filter <query>    Filter --print/--json results by name, language, or description
-  --local             Limit --print/--json output to locally cloned repos
+  --filter <query>    Filter results by name, language, or description (TUI or --print/--json)
+  --local             Limit to locally cloned repos (TUI or --print/--json)
   --login             Authenticate with GitHub and save to OS Keychain
   --token-stdin       Read PAT from stdin (use with --login)
   --logout            Remove stored Keychain token
@@ -73,9 +74,12 @@ Keybindings (TUI):
   ↑/↓, j/k            Move selection (g/G top/bottom, PgUp/PgDn page)
   ↵ / Space           Clone repo, or delete with confirmation if already local
   e                   Open local repo in primary editor
+  u                   Pull latest changes for local repo (fast-forward only)
   o                   Open repo on GitHub in primary browser
+  y                   Copy local path (if cloned) or GitHub URL to clipboard
   /                   Filter repositories
   l                   Toggle local-only repositories
+  s                   Cycle sort order (starred / stars / pushed)
   c                   Configure clone directory
   p                   Toggle clone protocol (https/ssh)
   a                   Authentication menu
@@ -142,6 +146,8 @@ export interface TuiLaunchOptions {
     config: AppConfig;
     initialSession: AuthSession | null;
     initialRepos: StarredRepo[];
+    initialQuery?: string;
+    initialLocalOnly?: boolean;
     refreshOnStart: boolean;
 }
 
@@ -297,9 +303,18 @@ async function fetchAndCacheStarredRepos(
     deps: CliDeps,
     session: AuthSession,
 ): Promise<StarredRepo[]> {
-    const result = await deps.fetchAllStarredRepos({ token: session.token });
-    deps.saveStarCache(session.login, result.repos, result.totalCount);
-    return result.repos;
+    try {
+        const result = await deps.fetchAllStarredRepos({
+            token: session.token,
+        });
+        deps.saveStarCache(session.login, result.repos, result.totalCount);
+        return result.repos;
+    } catch (err) {
+        if (err instanceof Error && err.message.includes("(401)")) {
+            clearCachedSession();
+        }
+        throw err;
+    }
 }
 
 async function resolveStarredRepo(
@@ -660,15 +675,6 @@ function validateTopLevelFlags(values: {
     if (values.history && (values.filter !== undefined || values.local)) {
         throw new Error("Cannot combine --history with --filter or --local.");
     }
-    if (
-        (values.filter !== undefined || values.local) &&
-        !(values.print || values.json)
-    ) {
-        const flag = values.filter !== undefined ? "--filter" : "--local";
-        throw new Error(
-            `${flag} requires --print or --json.\n  Example: amulets --print ${values.filter !== undefined ? `--filter "${values.filter}"` : "--local"}`,
-        );
-    }
     if (values.refresh && (values.history || values.login || values.logout)) {
         throw new Error(
             "Cannot combine --refresh with --history, --login, or --logout.",
@@ -795,9 +801,20 @@ export async function runCli(
     const wantsStarOutput = values.print || values.json;
     const isInteractive = deps.isStdinTTY && deps.isStdoutTTY;
 
-    if (!wantsStarOutput && !isInteractive && values.refresh) {
+    if (
+        !wantsStarOutput &&
+        !isInteractive &&
+        (values.refresh || values.filter !== undefined || values.local)
+    ) {
+        const flag = values.refresh
+            ? "--refresh"
+            : values.filter !== undefined
+              ? "--filter"
+              : "--local";
+        const exampleFlag =
+            values.filter !== undefined ? `--filter "${values.filter}"` : flag;
         throw new Error(
-            "--refresh requires --print, --json, or an interactive TTY.\n  Example: amulets --print --refresh",
+            `${flag} requires --print, --json, or an interactive TTY.\n  Example: amulets --print ${exampleFlag}`,
         );
     }
 
@@ -889,6 +906,8 @@ export async function runCli(
         config,
         initialSession: session,
         initialRepos: cached?.repos ?? [],
+        initialQuery: values.filter,
+        initialLocalOnly: values.local,
         refreshOnStart: Boolean(session) && !isCacheFresh(cached),
     });
     return 0;

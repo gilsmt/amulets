@@ -69,6 +69,8 @@ _(Optionally set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow inst
 
 ```bash
 amulets                          # Launch the TUI
+amulets --local                  # Launch the TUI filtered to locally cloned repos
+amulets --filter "zig"           # Launch the TUI with an initial search query
 amulets --dir ~/code             # Set and persist the clone directory (default: ~/Downloads)
 amulets --refresh                # Force a fresh sync (cache TTL is 1 hour)
 amulets --print                  # Print owner/repo lines to stdout (pipeable)
@@ -91,9 +93,12 @@ amulets --logout                 # Remove stored Keychain token
 | `↑`/`↓`, `j`/`k` | Move selection                                                                   |
 | `↵` / `Space`    | Clone repo, or delete with confirmation if already cloned                        |
 | `e`              | Open local repo in primary editor (`$VISUAL`, `$EDITOR`, or detected IDE/editor) |
+| `u`              | Pull latest changes for a local repo (`git pull --ff-only`)                      |
 | `o`              | Open repo on GitHub in primary browser                                           |
+| `y`              | Copy local path (if cloned) or GitHub URL to clipboard                           |
 | `/`              | Filter repositories                                                              |
 | `l`              | Toggle local-only repositories                                                   |
+| `s`              | Cycle sort order (`starred` / `stars` / `pushed`)                                |
 | `c`              | Configure clone directory                                                        |
 | `p`              | Toggle clone protocol (`https` / `ssh`)                                          |
 | `a`              | Authentication menu                                                              |

@@ -86,11 +86,13 @@ export function formatHeader(
             ? `${state.repos.length}`
             : `${state.filteredIndices.length}/${state.repos.length}`;
     const localPart = `${state.localRepos.size} local`;
+    const sortPart =
+        state.sortMode !== "starred" ? ` · by ${state.sortMode}` : "";
     const dirPart = `${formatShortPath(state.config.cloneDir)} (${state.config.protocol})`;
     const syncPart = state.sync ? ` · syncing ${state.sync.progress}` : "";
 
     const leftText = ` amulets · ${userPart}`;
-    const rightText = ` ${countPart} ★ · ${localPart} · ${dirPart}${syncPart} `;
+    const rightText = ` ${countPart} ★ · ${localPart}${sortPart} · ${dirPart}${syncPart} `;
     const leftWidth = Bun.stringWidth(leftText) | 0;
     const availableRight = Math.max(0, safeWidth - leftWidth);
     const rightMeasured = measureAndTruncate(rightText, availableRight);
@@ -353,13 +355,32 @@ export function formatPromptBar(
         return { showInput: false, prefix, status: "", placeholder: "" };
     }
 
+    const fitBadges = (budget: number): { text: string; width: number } => {
+        let text = "";
+        let used = 0;
+        if (selected.isArchived) {
+            const tag = " [archived]";
+            if (used + tag.length <= budget) {
+                text += tag;
+                used += tag.length;
+            }
+        }
+        if (selected.isPrivate) {
+            const tag = " [private]";
+            if (used + tag.length <= budget) {
+                text += tag;
+                used += tag.length;
+            }
+        }
+        return { text, width: used };
+    };
+
     const localPath = state.localRepos.get(selected.fullName);
     if (localPath) {
         const actions = `  [e] ${editorLabel}  [o] github  [↵] delete`;
-        const maxPrefix = Math.max(
-            10,
-            remaining - (Bun.stringWidth(actions) | 0) - 1,
-        );
+        const available = remaining - (Bun.stringWidth(actions) | 0) - 1;
+        const badges = fitBadges(Math.max(0, available - 10));
+        const maxPrefix = Math.max(10, available - badges.width);
         const pathLabel = truncate(
             ` ● ${formatShortPath(localPath)}`,
             maxPrefix,
@@ -367,7 +388,7 @@ export function formatPromptBar(
         return {
             showInput: false,
             prefix,
-            status: t`${fg(theme.green)(pathLabel)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${fg(theme.accent)("[o] github")}  ${mutedText("[↵] delete", theme)}`,
+            status: t`${fg(theme.green)(pathLabel)}${mutedText(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${fg(theme.accent)("[o] github")}  ${mutedText("[↵] delete", theme)}`,
             placeholder: "",
         };
     }
@@ -383,14 +404,16 @@ export function formatPromptBar(
     }
 
     const githubHint = "  [o] github";
+    const available = remaining - (Bun.stringWidth(githubHint) | 0) - 1;
+    const badges = fitBadges(Math.max(0, available - 10));
     const cloneHint = truncate(
         ` [↵] clone → ${formatShortPath(target)}`,
-        Math.max(10, remaining - (Bun.stringWidth(githubHint) | 0) - 1),
+        Math.max(10, available - badges.width),
     );
     return {
         showInput: false,
         prefix,
-        status: t`${mutedText(cloneHint, theme)}  ${fg(theme.accent)("[o] github")}`,
+        status: t`${mutedText(cloneHint + badges.text, theme)}  ${fg(theme.accent)("[o] github")}`,
         placeholder: "",
     };
 }
@@ -430,8 +453,8 @@ export function formatFooter(
         default: {
             const localHint = state.localOnly ? "l all" : "l local";
             hints = isSelectedCloned
-                ? ` ↑/↓ move · e ${editorLabel} · o github · ↵/␣ delete · / filter · ${localHint} · c dir · p proto · a auth · q quit`
-                : ` ↑/↓ move · ↵/␣ clone · o github · / filter · ${localHint} · c dir · p proto · a auth · q quit`;
+                ? ` ↑/↓ move · e ${editorLabel} · u pull · o github · y copy · ↵/␣ delete · / filter · ${localHint} · s sort · c dir · p proto · a auth · q quit`
+                : ` ↑/↓ move · ↵/␣ clone · o github · y copy · / filter · ${localHint} · s sort · c dir · p proto · a auth · q quit`;
             break;
         }
     }

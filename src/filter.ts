@@ -1,5 +1,7 @@
 import type { StarredRepo } from "./types.ts";
 
+export type SortMode = "starred" | "stars" | "pushed";
+
 interface IndexedRepo {
     readonly fullName: string;
     readonly name: string;
@@ -27,19 +29,41 @@ function getSearchIndex(repos: readonly StarredRepo[]): IndexedRepo[] {
     return cachedIndex;
 }
 
+function compareBySortMode(
+    repos: readonly StarredRepo[],
+    aIdx: number,
+    bIdx: number,
+    sortMode: SortMode,
+): number {
+    if (sortMode === "stars") {
+        const aStars = repos[aIdx]?.stars ?? 0;
+        const bStars = repos[bIdx]?.stars ?? 0;
+        if (bStars !== aStars) return bStars - aStars;
+    } else if (sortMode === "pushed") {
+        const aPushed = repos[aIdx]?.pushedAt ?? "";
+        const bPushed = repos[bIdx]?.pushedAt ?? "";
+        if (bPushed !== aPushed) return bPushed > aPushed ? 1 : -1;
+    }
+    return aIdx - bIdx;
+}
+
 /**
  * Every space-separated term must match name, language, or description.
- * Returns indices into `repos` sorted by score, with ties kept in starred order.
+ * Returns indices into `repos` sorted by score, with ties broken by `sortMode`.
  */
 export function filterRepos(
     repos: readonly StarredRepo[],
     query: string,
+    sortMode: SortMode = "starred",
 ): number[] {
     const trimmed = query.trim().toLowerCase();
     if (trimmed.length === 0) {
         const indices: number[] = [];
         for (let i = 0; i < repos.length; i++) {
             indices.push(i);
+        }
+        if (sortMode !== "starred") {
+            indices.sort((a, b) => compareBySortMode(repos, a, b, sortMode));
         }
         return indices;
     }
@@ -82,7 +106,11 @@ export function filterRepos(
         i++;
     }
 
-    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    scored.sort(
+        (a, b) =>
+            b.score - a.score ||
+            compareBySortMode(repos, a.index, b.index, sortMode),
+    );
     const result: number[] = [];
     for (const entry of scored) {
         result.push(entry.index);

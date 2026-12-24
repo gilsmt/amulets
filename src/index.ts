@@ -17,6 +17,8 @@ async function launchTui(opts: TuiLaunchOptions): Promise<void> {
             config: opts.config,
             initialSession: opts.initialSession,
             initialRepos: opts.initialRepos,
+            initialQuery: opts.initialQuery,
+            initialLocalOnly: opts.initialLocalOnly,
             refreshOnStart: opts.refreshOnStart,
             onExit: () => {
                 renderer.destroy();

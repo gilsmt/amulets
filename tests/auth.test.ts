@@ -1,5 +1,14 @@
-import { describe, expect, test } from "bun:test";
-import { readEnvToken } from "../src/auth.ts";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+    clearCachedSession,
+    readEnvToken,
+    resolveAuthSession,
+} from "../src/auth.ts";
+import { getSessionCachePath } from "../src/config.ts";
+import { fetchAllStarredRepos } from "../src/github.ts";
 
 describe("readEnvToken", () => {
     test("falls back to GH_TOKEN when GITHUB_TOKEN is blank", () => {
@@ -23,5 +32,120 @@ describe("readEnvToken", () => {
     test("returns null when both are blank or unset", () => {
         expect(readEnvToken({ GITHUB_TOKEN: "", GH_TOKEN: "  " })).toBeNull();
         expect(readEnvToken({})).toBeNull();
+    });
+});
+
+describe("resolveAuthSession", () => {
+    const prevCacheHome = process.env.XDG_CACHE_HOME;
+    let tempDir: string | null = null;
+
+    afterEach(() => {
+        if (prevCacheHome === undefined) {
+            delete process.env.XDG_CACHE_HOME;
+        } else {
+            process.env.XDG_CACHE_HOME = prevCacheHome;
+        }
+        if (tempDir) {
+            rmSync(tempDir, { recursive: true, force: true });
+            tempDir = null;
+        }
+    });
+
+    test("caches tokenHash -> login so subsequent and offline startups skip /user", async () => {
+        tempDir = mkdtempSync(join(tmpdir(), "amulets-auth-test-"));
+        process.env.XDG_CACHE_HOME = tempDir;
+
+        let verifyCalls = 0;
+        const first = await resolveAuthSession({
+            readEnvToken: () => "ghp_secret_token_1",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                verifyCalls++;
+                return "octocat";
+            },
+        });
+        expect(first).toEqual({
+            token: "ghp_secret_token_1",
+            login: "octocat",
+            source: "env",
+        });
+        expect(verifyCalls).toBe(1);
+
+        // Offline second launch with same token succeeds without calling /user.
+        const second = await resolveAuthSession({
+            readEnvToken: () => "ghp_secret_token_1",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                throw new Error("offline");
+            },
+        });
+        expect(second).toEqual({
+            token: "ghp_secret_token_1",
+            login: "octocat",
+            source: "env",
+        });
+
+        // A different token re-verifies against GitHub.
+        const third = await resolveAuthSession({
+            readEnvToken: () => "ghp_different_token_2",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                verifyCalls++;
+                return "hubot";
+            },
+        });
+        expect(third).toEqual({
+            token: "ghp_different_token_2",
+            login: "hubot",
+            source: "env",
+        });
+        expect(verifyCalls).toBe(2);
+
+        // Clearing cached session forces re-verification.
+        clearCachedSession();
+        const fourth = await resolveAuthSession({
+            readEnvToken: () => "ghp_different_token_2",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                verifyCalls++;
+                return "hubot";
+            },
+        });
+        expect(fourth?.login).toBe("hubot");
+        expect(verifyCalls).toBe(3);
+    });
+
+    test("fetchAllStarredRepos 401 error matches session-invalidation check", async () => {
+        tempDir = mkdtempSync(join(tmpdir(), "amulets-auth-401-"));
+        process.env.XDG_CACHE_HOME = tempDir;
+
+        await resolveAuthSession({
+            readEnvToken: () => "ghp_revoked",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => "octocat",
+        });
+        expect(existsSync(getSessionCachePath())).toBe(true);
+
+        let caughtMessage = "";
+        try {
+            await fetchAllStarredRepos({
+                token: "ghp_revoked",
+                fetch: async () =>
+                    new Response("Bad credentials", {
+                        status: 401,
+                        statusText: "Unauthorized",
+                    }),
+            });
+        } catch (err) {
+            caughtMessage = err instanceof Error ? err.message : String(err);
+        }
+        expect(caughtMessage).toContain("(401)");
+        clearCachedSession();
+        expect(existsSync(getSessionCachePath())).toBe(false);
     });
 });

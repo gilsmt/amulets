@@ -253,3 +253,50 @@ export async function openInBrowser(
     });
     proc.unref();
 }
+
+interface ClipboardCommandOptions {
+    env?: Record<string, string | undefined>;
+    which?: (bin: string) => string | null;
+    platform?: NodeJS.Platform;
+}
+
+export function buildClipboardCommand(
+    options: ClipboardCommandOptions = {},
+): string[] | null {
+    const env = options.env ?? process.env;
+    const which = options.which ?? ((bin) => Bun.which(bin));
+    const platform = options.platform ?? process.platform;
+
+    if (platform === "darwin") {
+        return which("pbcopy") ? ["pbcopy"] : null;
+    }
+    if (platform === "win32") {
+        return which("clip") ? ["clip"] : null;
+    }
+    if (env.WAYLAND_DISPLAY && which("wl-copy")) {
+        return ["wl-copy"];
+    }
+    if (env.DISPLAY) {
+        if (which("xclip")) return ["xclip", "-selection", "clipboard"];
+        if (which("xsel")) return ["xsel", "--clipboard", "--input"];
+    }
+    return null;
+}
+
+export async function copyToSystemClipboard(
+    text: string,
+    options?: ClipboardCommandOptions,
+): Promise<boolean> {
+    const argv = buildClipboardCommand(options);
+    if (!argv) return false;
+    try {
+        const proc = Bun.spawn(argv, {
+            stdin: new TextEncoder().encode(text),
+            stdout: "ignore",
+            stderr: "ignore",
+        });
+        return (await proc.exited) === 0;
+    } catch {
+        return false;
+    }
+}

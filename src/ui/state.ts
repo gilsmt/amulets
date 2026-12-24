@@ -1,4 +1,4 @@
-import { filterRepos } from "../filter.ts";
+import { filterRepos, type SortMode } from "../filter.ts";
 import type {
     AppConfig,
     AuthSession,
@@ -40,6 +40,7 @@ export interface UIState {
     busyRepos: Set<string>;
     query: string;
     localOnly: boolean;
+    sortMode: SortMode;
     filteredIndices: number[];
     selectedIdx: number;
     scrollOffset: number;
@@ -53,6 +54,7 @@ interface UISnapshot {
     readonly mode: UIMode["kind"];
     readonly query: string;
     readonly localOnly: boolean;
+    readonly sortMode: SortMode;
     readonly selectedIdx: number;
     readonly scrollOffset: number;
     readonly totalRepos: number;
@@ -84,7 +86,8 @@ export function createUIState(
         busyRepos: new Set(),
         query: "",
         localOnly: false,
-        filteredIndices: filterRepos(ownedRepos, ""),
+        sortMode: "starred",
+        filteredIndices: filterRepos(ownedRepos, "", "starred"),
         selectedIdx: 0,
         scrollOffset: 0,
         mode: { kind: "browse" },
@@ -119,12 +122,18 @@ export function getSelectedRepo(state: UIState): StarredRepo | null {
     return idx !== undefined ? (state.repos[idx] ?? null) : null;
 }
 
+export function cycleSortMode(current: SortMode): SortMode {
+    if (current === "starred") return "stars";
+    if (current === "stars") return "pushed";
+    return "starred";
+}
+
 export function recomputeFilter(
     state: UIState,
     listHeight: number,
     preserveSelection = false,
 ): void {
-    const matched = filterRepos(state.repos, state.query);
+    const matched = filterRepos(state.repos, state.query, state.sortMode);
     if (state.localOnly) {
         const localIndices: number[] = [];
         for (const idx of matched) {
@@ -183,6 +192,7 @@ export function getUISnapshot(state: UIState): UISnapshot {
         mode: state.mode.kind,
         query: state.query,
         localOnly: state.localOnly,
+        sortMode: state.sortMode,
         selectedIdx: state.selectedIdx,
         scrollOffset: state.scrollOffset,
         totalRepos: state.repos.length,

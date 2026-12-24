@@ -15,6 +15,7 @@ import {
 } from "@opentui/core";
 import { formatShortPath } from "../config.ts";
 import { matchLocalRepos } from "../git.ts";
+import { copyToSystemClipboard } from "../system.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
 import {
@@ -27,6 +28,7 @@ import {
 import {
     clampSelection,
     createUIState,
+    cycleSortMode,
     getUISnapshot,
     recomputeFilter,
     scrollViewport,
@@ -42,6 +44,8 @@ interface AmuletsUIOptions {
     config: AppConfig;
     initialSession: AuthSession | null;
     initialRepos?: StarredRepo[];
+    initialQuery?: string;
+    initialLocalOnly?: boolean;
     refreshOnStart?: boolean;
     onExit?: () => void;
     /** Optional dependency overrides for testing */
@@ -84,9 +88,18 @@ export function mountAmuletsUI(
     renderer: CliRenderer,
     options: AmuletsUIOptions,
 ) {
+    const defaultCopyToClipboard = async (text: string): Promise<boolean> => {
+        const oscCopied = renderer.copyToClipboardOSC52(text);
+        const osCopied = await copyToSystemClipboard(text);
+        return osCopied || oscCopied;
+    };
     const deps: AmuletsDeps = options.deps
-        ? { ...defaultDeps, ...options.deps }
-        : defaultDeps;
+        ? {
+              ...defaultDeps,
+              copyToClipboard: defaultCopyToClipboard,
+              ...options.deps,
+          }
+        : { ...defaultDeps, copyToClipboard: defaultCopyToClipboard };
     const primaryEditor = deps.detectEditor();
     const editorLabel = primaryEditor ? primaryEditor.label : "editor";
 
@@ -100,6 +113,12 @@ export function mountAmuletsUI(
             initialRepos,
         ),
     );
+    if (options.initialQuery) {
+        state.query = options.initialQuery;
+    }
+    if (options.initialLocalOnly) {
+        state.localOnly = true;
+    }
 
     let theme: ThemePalette = buildThemePalette();
     let themeGeneration = 0;
@@ -210,6 +229,10 @@ export function mountAmuletsUI(
 
     function getListHeight(): number {
         return Math.max(1, Number(renderer.height) - CHROME_ROWS);
+    }
+
+    if (state.query.length > 0 || state.localOnly) {
+        recomputeFilter(state, getListHeight());
     }
 
     function getRendererWidth(): number {
@@ -640,6 +663,12 @@ export function mountAmuletsUI(
         } else if (key.name === "o") {
             key.stopPropagation();
             actions.openSelectedInBrowser();
+        } else if (key.name === "y") {
+            key.stopPropagation();
+            actions.copySelected();
+        } else if (key.name === "u") {
+            key.stopPropagation();
+            void actions.pullSelected();
         } else if (key.name === "return" || key.name === "space") {
             key.stopPropagation();
             void actions.cloneOrRequestDelete();
@@ -649,6 +678,12 @@ export function mountAmuletsUI(
         } else if (key.name === "l") {
             key.stopPropagation();
             state.localOnly = !state.localOnly;
+            state.status = null;
+            recomputeFilter(state, getListHeight());
+            render();
+        } else if (key.name === "s") {
+            key.stopPropagation();
+            state.sortMode = cycleSortMode(state.sortMode);
             state.status = null;
             recomputeFilter(state, getListHeight());
             render();

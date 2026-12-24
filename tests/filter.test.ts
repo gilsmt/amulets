@@ -18,7 +18,7 @@ function makeRepo(
         isPrivate: false,
         isFork: false,
         isArchived: false,
-        pushedAt: "2026-01-01T00:00:00Z",
+        pushedAt: overrides.pushedAt ?? "2026-01-01T00:00:00Z",
         starredAt: "2026-01-01T00:00:00Z",
         cloneUrl: `https://github.com/${owner}/${name}.git`,
         sshUrl: `git@github.com:${owner}/${name}.git`,
@@ -72,5 +72,33 @@ describe("filterRepos", () => {
                 true,
             );
         }
+    });
+
+    test("sorts by stars and pushedAt when query is empty and breaks ties on active queries", () => {
+        const repos = [
+            makeRepo(0, {
+                name: "alpha",
+                stars: 50,
+                pushedAt: "2026-01-01T00:00:00Z",
+                description: "tool",
+            }),
+            makeRepo(1, {
+                name: "beta",
+                stars: 500,
+                pushedAt: "2026-02-01T00:00:00Z",
+                description: "tool",
+            }),
+            makeRepo(2, {
+                name: "gamma",
+                stars: 200,
+                pushedAt: "2026-06-01T00:00:00Z",
+                description: "tool",
+            }),
+        ];
+        expect(filterRepos(repos, "", "starred")).toEqual([0, 1, 2]);
+        expect(filterRepos(repos, "", "stars")).toEqual([1, 2, 0]);
+        expect(filterRepos(repos, "", "pushed")).toEqual([2, 1, 0]);
+        expect(filterRepos(repos, "tool", "stars")).toEqual([1, 2, 0]);
+        expect(filterRepos(repos, "tool", "pushed")).toEqual([2, 1, 0]);
     });
 });

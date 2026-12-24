@@ -408,6 +408,228 @@ export function findLocalRepoPath(
     return discoverLocalRepos(cloneDir).get(slug) ?? null;
 }
 
+function buildGitEnv(token?: string): Record<string, string | undefined> {
+    const env: Record<string, string | undefined> = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+    };
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    delete env.GIT_COMMON_DIR;
+    delete env.GIT_INDEX_FILE;
+    delete env.GIT_OBJECT_DIRECTORY;
+    delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    const trimmed = token?.trim();
+    if (trimmed) {
+        const basic = Buffer.from(`x-access-token:${trimmed}`, "utf8").toString(
+            "base64",
+        );
+        env.GIT_CONFIG_COUNT = "1";
+        env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader";
+        env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
+    }
+    return env;
+}
+
+async function readProgressStream(
+    stream: ReadableStream<Uint8Array>,
+    onProgress?: (line: string) => void,
+): Promise<string> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let lastLine = "";
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/[\r\n]+/);
+        buffer = parts.pop() ?? "";
+        for (const part of parts) {
+            const trimmed = part.trim();
+            if (trimmed.length > 0) {
+                lastLine = trimmed;
+                onProgress?.(trimmed);
+            }
+        }
+    }
+    const trailing = (buffer + decoder.decode()).trim();
+    if (trailing.length > 0) {
+        lastLine = trailing;
+        onProgress?.(trailing);
+    }
+    return lastLine;
+}
+
+function resolveContainedLocalRepo(
+    cloneDir: string,
+    targetPath: string,
+): { realBase: string; realTarget: string } {
+    const base = expandPath(cloneDir);
+    const resolvedTarget = resolve(targetPath);
+    let realBase: string;
+    try {
+        realBase = realpathSync(base);
+    } catch {
+        throw new Error(`Clone directory not found: ${base}`);
+    }
+
+    let lexicallyContained = false;
+    try {
+        assertContainedPath(base, resolvedTarget);
+        lexicallyContained = true;
+    } catch {
+        // Retry against realBase below.
+    }
+    if (!lexicallyContained) {
+        assertContainedPath(realBase, resolvedTarget);
+    }
+
+    let realTarget: string;
+    try {
+        realTarget = realpathSync(resolvedTarget);
+    } catch {
+        throw new Error(`Directory not found: ${resolvedTarget}`);
+    }
+    assertContainedPath(realBase, realTarget);
+    if (!isGitRepository(realTarget, realBase)) {
+        throw new Error(`Not a git repository: ${realTarget}`);
+    }
+    return { realBase, realTarget };
+}
+
+async function runGitRevParse(
+    cwd: string,
+    args: string[],
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<{ exitCode: number; stdout: string }> {
+    const proc = Bun.spawn(["git", "-C", cwd, "rev-parse", ...args], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+        env,
+    });
+    const onAbort = () => proc.kill();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+        const stdout = await new Response(proc.stdout).text();
+        const exitCode = await proc.exited;
+        return { exitCode, stdout };
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+    }
+}
+
+async function assertEffectiveGitPathsContained(
+    realBase: string,
+    realTarget: string,
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<void> {
+    const res = await runGitRevParse(
+        realTarget,
+        ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
+        env,
+        signal,
+    );
+    if (signal?.aborted) {
+        throw new Error("Pull cancelled");
+    }
+    const lines = res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+    if (res.exitCode !== 0 || lines.length < 3) {
+        throw new Error(`Unable to verify git repository: ${realTarget}`);
+    }
+    for (const rawPath of lines.slice(0, 3)) {
+        const resolved = resolve(realTarget, rawPath);
+        let realResolved: string;
+        try {
+            realResolved = realpathSync(resolved);
+        } catch {
+            throw new Error(`Refusing unresolvable git path: ${rawPath}`);
+        }
+        assertContainedPath(realBase, realResolved);
+    }
+}
+
+async function readGitHead(
+    realTarget: string,
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    const res = await runGitRevParse(
+        realTarget,
+        ["--verify", "-q", "HEAD"],
+        env,
+        signal,
+    );
+    if (res.exitCode !== 0) return null;
+    const head = res.stdout.trim();
+    return head.length > 0 ? head : null;
+}
+
+export async function pullLocalRepo(
+    cloneDir: string,
+    targetPath: string,
+    onProgress?: (line: string) => void,
+    token?: string,
+    signal?: AbortSignal,
+): Promise<"updated" | "up-to-date"> {
+    if (signal?.aborted) {
+        throw new Error("Pull cancelled");
+    }
+    const { realBase, realTarget } = resolveContainedLocalRepo(
+        cloneDir,
+        targetPath,
+    );
+    const env = buildGitEnv(token);
+    await assertEffectiveGitPathsContained(realBase, realTarget, env, signal);
+    const beforeHead = await readGitHead(realTarget, env, signal);
+    if (signal?.aborted) {
+        throw new Error("Pull cancelled");
+    }
+
+    const proc = Bun.spawn(
+        ["git", "-C", realTarget, "pull", "--ff-only", "--progress"],
+        {
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+            env,
+        },
+    );
+    const onAbort = () => proc.kill();
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+        const [stdout, lastErrorLine] = await Promise.all([
+            new Response(proc.stdout).text(),
+            readProgressStream(proc.stderr, onProgress),
+        ]);
+        const exitCode = await proc.exited;
+        if (signal?.aborted) {
+            throw new Error("Pull cancelled");
+        }
+        if (exitCode !== 0) {
+            throw new Error(
+                lastErrorLine ||
+                    stdout.trim() ||
+                    `git pull failed with exit code ${exitCode}`,
+            );
+        }
+        const afterHead = await readGitHead(realTarget, env, signal);
+        return beforeHead !== null && beforeHead === afterHead
+            ? "up-to-date"
+            : "updated";
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+    }
+}
+
 export async function cloneRepo(
     repo: StarredRepo,
     config: AppConfig,
@@ -447,19 +669,7 @@ export async function cloneRepo(
     if (config.shallow) args.push("--depth", "1");
     args.push("--", url, stagingPath);
 
-    const env: Record<string, string | undefined> = {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-    };
-    if (config.protocol === "https" && token?.trim()) {
-        const basic = Buffer.from(
-            `x-access-token:${token.trim()}`,
-            "utf8",
-        ).toString("base64");
-        env.GIT_CONFIG_COUNT = "1";
-        env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader";
-        env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
-    }
+    const env = buildGitEnv(config.protocol === "https" ? token : undefined);
 
     const cleanupStaging = async () => {
         try {
@@ -489,32 +699,9 @@ export async function cloneRepo(
     const onAbort = () => proc.kill();
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    let lastErrorLine = "";
     let committed = false;
     try {
-        const reader = proc.stderr.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const parts = buffer.split(/[\r\n]+/);
-            buffer = parts.pop() ?? "";
-            for (const part of parts) {
-                const trimmed = part.trim();
-                if (trimmed.length > 0) {
-                    lastErrorLine = trimmed;
-                    onProgress?.(trimmed);
-                }
-            }
-        }
-        const trailing = (buffer + decoder.decode()).trim();
-        if (trailing.length > 0) {
-            lastErrorLine = trailing;
-            onProgress?.(trailing);
-        }
+        const lastErrorLine = await readProgressStream(proc.stderr, onProgress);
 
         const exitCode = await proc.exited;
         if (signal?.aborted) {

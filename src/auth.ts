@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
+import { getSessionCachePath, writeTextAtomic } from "./config.ts";
 import { fetchGitHubJson } from "./github.ts";
 import type { AuthSession, AuthSource, DeviceCode } from "./types.ts";
 
@@ -53,7 +56,57 @@ async function saveKeychainToken(token: string): Promise<void> {
     });
 }
 
+function hashToken(token: string): string {
+    return createHash("sha256").update(token).digest("hex");
+}
+
+function loadCachedSession(): { tokenHash: string; login: string } | null {
+    try {
+        const raw: unknown = JSON.parse(
+            readFileSync(getSessionCachePath(), "utf8"),
+        );
+        if (typeof raw !== "object" || raw === null) return null;
+        const record = raw as Record<string, unknown>;
+        if (
+            record.version !== 1 ||
+            typeof record.tokenHash !== "string" ||
+            record.tokenHash.length !== 64 ||
+            typeof record.login !== "string" ||
+            record.login.length === 0
+        ) {
+            return null;
+        }
+        return { tokenHash: record.tokenHash, login: record.login };
+    } catch {
+        return null;
+    }
+}
+
+function saveCachedSession(token: string, login: string): void {
+    try {
+        writeTextAtomic(
+            getSessionCachePath(),
+            `${JSON.stringify({
+                version: 1,
+                tokenHash: hashToken(token),
+                login,
+            })}\n`,
+        );
+    } catch {
+        // Session caching is best-effort and must never fail authentication.
+    }
+}
+
+export function clearCachedSession(): void {
+    try {
+        rmSync(getSessionCachePath(), { force: true });
+    } catch {
+        // Best-effort cleanup of cached session metadata.
+    }
+}
+
 export async function deleteKeychainToken(): Promise<boolean> {
+    clearCachedSession();
     return secrets.delete({
         service: KEYCHAIN_SERVICE,
         name: KEYCHAIN_ACCOUNT,
@@ -78,6 +131,7 @@ export async function fetchViewerLogin(
     if (!login) {
         throw new Error("GitHub response missing user login");
     }
+    saveCachedSession(token, login);
     return login;
 }
 
@@ -94,21 +148,40 @@ export async function authenticateAndSaveToken(
     return { token, login, source: "keychain" };
 }
 
-export async function resolveAuthSession(): Promise<AuthSession | null> {
+interface ResolveAuthSessionOptions {
+    readEnvToken?: () => string | null;
+    readKeychainToken?: () => Promise<string | null>;
+    readGhToken?: () => Promise<string | null>;
+    fetchViewerLogin?: (token: string) => Promise<string>;
+}
+
+export async function resolveAuthSession(
+    options: ResolveAuthSessionOptions = {},
+): Promise<AuthSession | null> {
+    const getEnv = options.readEnvToken ?? readEnvToken;
+    const getKeychain = options.readKeychainToken ?? readKeychainToken;
+    const getGh = options.readGhToken ?? readGhToken;
+    const verifyLogin = options.fetchViewerLogin ?? fetchViewerLogin;
+    const cached = loadCachedSession();
+
     const candidates: Array<{
         source: AuthSource;
         get: () => Promise<string | null>;
     }> = [
-        { source: "env", get: async () => readEnvToken() },
-        { source: "keychain", get: readKeychainToken },
-        { source: "gh", get: readGhToken },
+        { source: "env", get: async () => getEnv() },
+        { source: "keychain", get: getKeychain },
+        { source: "gh", get: getGh },
     ];
 
     for (const candidate of candidates) {
         const token = await candidate.get();
         if (!token) continue;
+        if (cached && cached.tokenHash === hashToken(token)) {
+            return { token, login: cached.login, source: candidate.source };
+        }
         try {
-            const login = await fetchViewerLogin(token);
+            const login = await verifyLogin(token);
+            saveCachedSession(token, login);
             return { token, login, source: candidate.source };
         } catch {
             // Try the next credential source when a token is expired, revoked, or offline.
