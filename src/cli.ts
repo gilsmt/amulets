@@ -908,7 +908,7 @@ export async function runCli(
         initialRepos: cached?.repos ?? [],
         initialQuery: values.filter,
         initialLocalOnly: values.local,
-        refreshOnStart: Boolean(session) && !isCacheFresh(cached),
+        refreshOnStart: Boolean(session),
     });
     return 0;
 }

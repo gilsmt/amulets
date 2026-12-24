@@ -382,10 +382,11 @@ describe("CLI for agents", () => {
         expect(retry.stdout).toContain("Not cloned locally");
     });
 
-    test("forwards --local and --filter into interactive TUI launch", async () => {
+    test("forwards --local and --filter into interactive TUI launch and always background-syncs when signed in", async () => {
         const received: Array<{
             initialQuery?: string;
             initialLocalOnly?: boolean;
+            refreshOnStart: boolean;
         }> = [];
         const mock = createMockCli({
             isStdinTTY: true,
@@ -394,6 +395,7 @@ describe("CLI for agents", () => {
                 received.push({
                     initialQuery: opts.initialQuery,
                     initialLocalOnly: opts.initialLocalOnly,
+                    refreshOnStart: opts.refreshOnStart,
                 });
             },
         });
@@ -402,6 +404,7 @@ describe("CLI for agents", () => {
             {
                 initialQuery: "zig",
                 initialLocalOnly: true,
+                refreshOnStart: true,
             },
         ]);
     });

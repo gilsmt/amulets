@@ -13,6 +13,75 @@ interface MeasuredText {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+function isNonWhitespaceControlByte(code: number): boolean {
+    return (
+        (code < 0x20 && (code < 0x09 || code > 0x0d)) ||
+        (code >= 0x7f && code <= 0x9f)
+    );
+}
+
+// Strip CSI/OSC terminal escapes and non-whitespace control bytes, preserving ECMAScript whitespace normalization.
+function sanitizeRemoteText(str: string): string {
+    const len = str.length;
+    if (len === 0) return "";
+
+    let needsClean = false;
+    let prevSpace = true;
+    for (let i = 0; i < len; i++) {
+        const code = str.charCodeAt(i);
+        if (code === 0x20) {
+            if (prevSpace || i === len - 1) {
+                needsClean = true;
+                break;
+            }
+            prevSpace = true;
+        } else if (code < 0x20 || code > 0x7e) {
+            needsClean = true;
+            break;
+        } else {
+            prevSpace = false;
+        }
+    }
+    if (!needsClean) return str;
+
+    let out = "";
+    for (let i = 0; i < len; i++) {
+        const code = str.charCodeAt(i);
+        if (code === 0x1b) {
+            const next = i + 1 < len ? str.charCodeAt(i + 1) : -1;
+            if (next === 0x5b) {
+                i += 2;
+                while (i < len) {
+                    const b = str.charCodeAt(i);
+                    if (b >= 0x40 && b <= 0x7e) break;
+                    i++;
+                }
+            } else if (next === 0x5d) {
+                i += 2;
+                while (i < len) {
+                    const b = str.charCodeAt(i);
+                    if (b === 0x07) break;
+                    if (
+                        b === 0x1b &&
+                        i + 1 < len &&
+                        str.charCodeAt(i + 1) === 0x5c
+                    ) {
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+            } else if (next >= 0x40 && next <= 0x5f) {
+                i++;
+            }
+            continue;
+        }
+        if (isNonWhitespaceControlByte(code)) continue;
+        out += str[i]!;
+    }
+    return out.replace(/\s+/g, " ").trim();
+}
+
 function measureAndTruncate(str: string, maxWidth: number): MeasuredText {
     if (maxWidth <= 0) return { text: "", width: 0 };
     const fullWidth = Bun.stringWidth(str) | 0;
@@ -146,7 +215,7 @@ export function formatRow(
 
     const nameCol = padToWidth(repo.fullName, nameWidth, "end");
     const langCol = showLang
-        ? ` ${padToWidth(repo.language || "-", langWidth, "end")}`
+        ? ` ${padToWidth(sanitizeRemoteText(repo.language) || "-", langWidth, "end")}`
         : "";
     const starsCol = showStars
         ? ` ${padToWidth(`★${formatStars(repo.stars)}`, starsWidth, "start")}`
@@ -155,7 +224,7 @@ export function formatRow(
     let descCol = "";
     let descUsed = 0;
     if (descWidth > 4) {
-        const normalized = repo.description.replace(/\s+/g, " ").trim();
+        const normalized = sanitizeRemoteText(repo.description);
         const measured = measureAndTruncate(normalized, descWidth);
         descCol = ` ${measured.text}`;
         descUsed = measured.width + 1;

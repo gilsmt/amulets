@@ -1329,4 +1329,267 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("evicts externally deleted local paths from state.localRepos when open, pull, or delete hits Directory not found", async () => {
+        const setup = await createTestRenderer({ width: 100, height: 12 });
+        const repos = makeRepos(2);
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+            ["org-1/repo-1", "/tmp/amulets-ui-test/org-1/repo-1"],
+        ]);
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                initialLocalOnly: true,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    findLocalRepoPath: () => null,
+                    detectEditor: () => ({
+                        cmd: "zed",
+                        args: [],
+                        label: "zed",
+                        isTerminal: false,
+                    }),
+                    openInEditor: async (p) => {
+                        throw new Error(`Directory not found: ${p}`);
+                    },
+                    pullLocalRepo: async (_dir, p) => {
+                        throw new Error(`Directory not found: ${p}`);
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(2);
+            expect(ui.getState().filteredCount).toBe(2);
+
+            // Pressing e on externally deleted repo evicts it and updates local-only list.
+            setup.mockInput.pressKey("e");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(1);
+            expect(ui.getState().filteredCount).toBe(1);
+
+            // Pressing u on the remaining externally deleted repo evicts it too.
+            setup.mockInput.pressKey("u");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(ui.getState().clonedCount).toBe(0);
+            expect(ui.getState().filteredCount).toBe(0);
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("warm background sync preserves selected repo, avoids clobbering status, and mutes offline failures", async () => {
+        const setup = await createTestRenderer({ width: 100, height: 12 });
+        const initial = makeRepos(2);
+        const prepended: StarredRepo = {
+            ...initial[0]!,
+            fullName: "new-org/fresh-star",
+            owner: "new-org",
+            name: "fresh-star",
+        };
+        let resolveSync!: (value: {
+            repos: StarredRepo[];
+            totalCount: number;
+        }) => void;
+        const syncPromise = new Promise<{
+            repos: StarredRepo[];
+            totalCount: number;
+        }>((resolve) => {
+            resolveSync = resolve;
+        });
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: initial,
+                refreshOnStart: true,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    fetchStars: () => syncPromise,
+                    copyToClipboard: async () => true,
+                    saveStarCache: () => {},
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            // User selects second repo (org-1/repo-1) and copies its URL while sync is in flight.
+            setup.mockInput.pressKey("j");
+            await setup.renderOnce();
+            expect(ui.getState().selectedIdx).toBe(1);
+            setup.mockInput.pressKey("y");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain(
+                "Copied https://github.com/org-1/repo-1",
+            );
+
+            // Warm sync finishes with a new repo prepended at index 0.
+            resolveSync({
+                repos: [prepended, ...initial],
+                totalCount: 3,
+            });
+            await flushAsync();
+            await setup.renderOnce();
+
+            // Cursor stays on org-1/repo-1 (now index 2) and active Copied status is preserved.
+            expect(ui.getState().selectedIdx).toBe(2);
+            const frame = setup.captureCharFrame();
+            expect(frame).toContain("Copied https://github.com/org-1/repo-1");
+            expect(frame).not.toContain("Synced 3");
+        } finally {
+            await setup.dispose();
+        }
+
+        // Offline warm sync shows muted fallback notice rather than red Sync failed.
+        const setupOffline = await createTestRenderer({
+            width: 100,
+            height: 12,
+        });
+        try {
+            mountAmuletsUI(setupOffline.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: initial,
+                refreshOnStart: true,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    fetchStars: async () => {
+                        throw new Error("Unable to connect");
+                    },
+                    saveStarCache: () => {},
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await flushAsync();
+            await setupOffline.renderOnce();
+            const offlineFrame = setupOffline.captureCharFrame();
+            expect(offlineFrame).toContain(
+                "Using cached stars (sync unavailable).",
+            );
+            expect(offlineFrame).not.toContain("Sync failed:");
+        } finally {
+            await setupOffline.dispose();
+        }
+    });
+
+    test("ignores overlapping terminal-editor launches and strips ANSI/OSC escapes from repo text", async () => {
+        const setup = await createTestRenderer({ width: 120, height: 10 });
+        const repos: StarredRepo[] = [
+            {
+                ...makeRepos(1)[0]!,
+                fullName: "org/safe",
+                owner: "org",
+                name: "safe",
+                language: "\x1b[31mRust\x1b[0m",
+                description:
+                    "Clean\x1b]8;;https://evil.example\x07Link\x1b]8;;\x07\fone\u00a0\u00a0two\x07!",
+            },
+        ];
+        const local = new Map<string, string>([
+            ["org/safe", "/tmp/amulets-ui-test/org/safe"],
+        ]);
+        let openCalls = 0;
+        let finishOpen!: () => void;
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: repos,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    detectEditor: () => ({
+                        cmd: "nvim",
+                        args: [],
+                        label: "nvim",
+                        isTerminal: true,
+                    }),
+                    openInEditor: () => {
+                        openCalls++;
+                        return new Promise<void>((resolve) => {
+                            finishOpen = resolve;
+                        });
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            const frame = setup.captureCharFrame();
+            expect(frame).toContain("Rust");
+            expect(frame).toContain("CleanLink one two!");
+            expect(frame).not.toContain("evil.example");
+            expect(frame).not.toContain("\x1b");
+
+            // Double-tapping e while a terminal editor handoff is active only launches once.
+            setup.mockInput.pressKey("e");
+            setup.mockInput.pressKey("e");
+            await flushAsync();
+            expect(openCalls).toBe(1);
+
+            finishOpen();
+            await flushAsync();
+
+            // Once finished, pressing e again launches normally.
+            setup.mockInput.pressKey("e");
+            await flushAsync();
+            expect(openCalls).toBe(2);
+            finishOpen();
+            await flushAsync();
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

@@ -36,6 +36,7 @@ import type {
     StarredRepo,
 } from "../types.ts";
 import {
+    clampSelection,
     getSelectedRepo,
     recomputeFilter,
     type StatusTone,
@@ -110,6 +111,7 @@ export function createUIActions(ctx: ActionsContext) {
     const { state, deps } = ctx;
     let authAbort: AbortController | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
+    let terminalHandoffActive = false;
     const activeGitOps = new Set<AbortController>();
 
     function enqueueKeychainOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -281,12 +283,26 @@ export function createUIActions(ctx: ActionsContext) {
             });
             if (isSyncStale()) return;
 
+            const prevSelectedFullName = hadReposAtStart
+                ? getSelectedRepo(state)?.fullName
+                : undefined;
             state.repos = result.repos;
             state.localRepos = matchLocalRepos(
                 deps.discoverLocalRepos(state.config.cloneDir),
                 state.repos,
             );
-            recomputeFilter(state, ctx.getListHeight(), true);
+            const listHeight = ctx.getListHeight();
+            recomputeFilter(state, listHeight, true);
+            if (prevSelectedFullName) {
+                const keptIdx = state.filteredIndices.findIndex(
+                    (repoIdx) =>
+                        state.repos[repoIdx]?.fullName === prevSelectedFullName,
+                );
+                if (keptIdx !== -1) {
+                    state.selectedIdx = keptIdx;
+                    clampSelection(state, listHeight);
+                }
+            }
             deps.saveStarCache(
                 activeSession.login,
                 state.repos,
@@ -295,20 +311,31 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.sync === syncState) {
                 state.sync = null;
             }
-            setStatus(
-                `Synced ${state.repos.length} starred repositories.`,
-                "ok",
-            );
+            if (hadReposAtStart) {
+                ctx.render();
+            } else {
+                setStatus(
+                    `Synced ${state.repos.length} starred repositories.`,
+                    "ok",
+                );
+            }
         } catch (err) {
             if (isSyncStale()) return;
             if (state.sync === syncState) {
                 state.sync = null;
             }
             const msg = errorMessage(err);
-            if (msg.includes("(401)")) {
+            const isAuthError = msg.includes("(401)");
+            if (isAuthError) {
                 clearCachedSession();
             }
-            setStatus(`Sync failed: ${msg}`, "error");
+            if (!hadReposAtStart || isAuthError) {
+                setStatus(`Sync failed: ${msg}`, "error");
+            } else if (state.status === null && state.busyRepos.size === 0) {
+                setStatus("Using cached stars (sync unavailable).", "normal");
+            } else {
+                ctx.render();
+            }
         } finally {
             if (!state.destroyed && state.sync === syncState) {
                 state.sync = null;
@@ -419,6 +446,25 @@ export function createUIActions(ctx: ActionsContext) {
         }
     }
 
+    function reconcileLocalRepo(
+        repo: StarredRepo,
+        cloneDirSnapshot: string,
+    ): void {
+        if (state.config.cloneDir !== cloneDirSnapshot) return;
+        const anotherCopy = deps.findLocalRepoPath(cloneDirSnapshot, repo);
+        if (
+            anotherCopy &&
+            state.repos.some((r) => r.fullName === repo.fullName)
+        ) {
+            state.localRepos.set(repo.fullName, anotherCopy);
+        } else {
+            state.localRepos.delete(repo.fullName);
+        }
+        if (state.localOnly) {
+            recomputeFilter(state, ctx.getListHeight(), true);
+        }
+    }
+
     async function pullSelected(): Promise<void> {
         const repo = getSelectedRepo(state);
         if (!repo) return;
@@ -435,6 +481,7 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
+        const cloneDirSnapshot = state.config.cloneDir;
         const pullController = new AbortController();
         activeGitOps.add(pullController);
         state.busyRepos.add(repo.fullName);
@@ -443,7 +490,7 @@ export function createUIActions(ctx: ActionsContext) {
         let lastProgressAt = 0;
         try {
             const outcome = await deps.pullLocalRepo(
-                state.config.cloneDir,
+                cloneDirSnapshot,
                 localPath,
                 (line) => {
                     if (state.destroyed) return;
@@ -470,10 +517,11 @@ export function createUIActions(ctx: ActionsContext) {
         } catch (err) {
             if (state.destroyed) return;
             state.busyRepos.delete(repo.fullName);
-            setStatus(
-                `Pull failed (${repo.fullName}): ${errorMessage(err)}`,
-                "error",
-            );
+            const msg = errorMessage(err);
+            if (msg.startsWith("Directory not found:")) {
+                reconcileLocalRepo(repo, cloneDirSnapshot);
+            }
+            setStatus(`Pull failed (${repo.fullName}): ${msg}`, "error");
         } finally {
             activeGitOps.delete(pullController);
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
@@ -502,29 +550,17 @@ export function createUIActions(ctx: ActionsContext) {
             );
             if (state.destroyed) return;
             state.busyRepos.delete(repo.fullName);
-            if (state.config.cloneDir === cloneDirSnapshot) {
-                const anotherCopy = deps.findLocalRepoPath(
-                    cloneDirSnapshot,
-                    repo,
-                );
-                if (
-                    anotherCopy &&
-                    state.repos.some((r) => r.fullName === repo.fullName)
-                ) {
-                    state.localRepos.set(repo.fullName, anotherCopy);
-                } else {
-                    state.localRepos.delete(repo.fullName);
-                }
-                if (state.localOnly) {
-                    recomputeFilter(state, ctx.getListHeight(), true);
-                }
-            }
+            reconcileLocalRepo(repo, cloneDirSnapshot);
             recordInteraction(repo.fullName, "deleted", removed);
             setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
             state.busyRepos.delete(repo.fullName);
-            setStatus(`Delete failed: ${errorMessage(err)}`, "error");
+            const msg = errorMessage(err);
+            if (msg.startsWith("Directory not found:")) {
+                reconcileLocalRepo(repo, cloneDirSnapshot);
+            }
+            setStatus(`Delete failed: ${msg}`, "error");
         } finally {
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
                 ctx.render();
@@ -539,9 +575,10 @@ export function createUIActions(ctx: ActionsContext) {
             setStatus(`${repo.fullName} is already busy…`, "warn");
             return;
         }
+        const cloneDirSnapshot = state.config.cloneDir;
         const localPath =
             state.localRepos.get(repo.fullName) ??
-            deps.findLocalRepoPath(state.config.cloneDir, repo);
+            deps.findLocalRepoPath(cloneDirSnapshot, repo);
         if (!localPath) {
             setStatus(
                 `Clone ${repo.fullName} first (press enter/space).`,
@@ -554,6 +591,10 @@ export function createUIActions(ctx: ActionsContext) {
         if (!editor) {
             setStatus("No editor found. Set $VISUAL or $EDITOR.", "error");
             return;
+        }
+        if (editor.isTerminal) {
+            if (terminalHandoffActive) return;
+            terminalHandoffActive = true;
         }
         setStatus(`Opening ${repo.fullName} in ${editor.label}…`, "ok");
         void deps
@@ -569,10 +610,19 @@ export function createUIActions(ctx: ActionsContext) {
             })
             .catch((err) => {
                 if (!state.destroyed) {
+                    const msg = errorMessage(err);
+                    if (msg.startsWith("Directory not found:")) {
+                        reconcileLocalRepo(repo, cloneDirSnapshot);
+                    }
                     setStatus(
-                        `Failed to open ${editor.label}: ${errorMessage(err)}`,
+                        `Failed to open ${editor.label}: ${msg}`,
                         "error",
                     );
+                }
+            })
+            .finally(() => {
+                if (editor.isTerminal) {
+                    terminalHandoffActive = false;
                 }
             });
     }

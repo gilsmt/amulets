@@ -21,6 +21,17 @@ export interface TerminalHooks {
     resume?: () => Promise<void>;
 }
 
+let terminalHandoffTail: Promise<void> = Promise.resolve();
+
+function withTerminalHandoffLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = terminalHandoffTail.then(task, task);
+    terminalHandoffTail = run.then(
+        () => undefined,
+        () => undefined,
+    );
+    return run;
+}
+
 const TERMINAL_EDITORS = new Set([
     "nvim",
     "vim",
@@ -191,21 +202,24 @@ export async function openInEditor(
     const argv = [editor.cmd, ...editor.args, targetPath];
 
     if (editor.isTerminal) {
-        await hooks?.suspend?.();
-        try {
-            const proc = Bun.spawn(argv, {
-                stdin: "inherit",
-                stdout: "inherit",
-                stderr: "inherit",
-            });
-            const exitCode = await proc.exited;
-            if (exitCode !== 0) {
-                throw new Error(`${editor.label} exited with code ${exitCode}`);
+        return withTerminalHandoffLock(async () => {
+            await hooks?.suspend?.();
+            try {
+                const proc = Bun.spawn(argv, {
+                    stdin: "inherit",
+                    stdout: "inherit",
+                    stderr: "inherit",
+                });
+                const exitCode = await proc.exited;
+                if (exitCode !== 0) {
+                    throw new Error(
+                        `${editor.label} exited with code ${exitCode}`,
+                    );
+                }
+            } finally {
+                await hooks?.resume?.();
             }
-        } finally {
-            await hooks?.resume?.();
-        }
-        return;
+        });
     }
 
     const proc = Bun.spawn(argv, {
