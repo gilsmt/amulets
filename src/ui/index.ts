@@ -32,7 +32,11 @@ import {
     scrollViewport,
     type UIMode,
 } from "./state.ts";
-import { buildThemePalette, type ThemePalette } from "./theme.ts";
+import {
+    buildThemePalette,
+    isNoColorEnabled,
+    type ThemePalette,
+} from "./theme.ts";
 
 interface AmuletsUIOptions {
     config: AppConfig;
@@ -110,10 +114,15 @@ export function mountAmuletsUI(
         margin: 0,
     });
 
+    const HEADER_HEIGHT = 1;
+    const PROMPT_BAR_HEIGHT = 1;
+    const FOOTER_HEIGHT = 1;
+    const CHROME_ROWS = HEADER_HEIGHT + PROMPT_BAR_HEIGHT + FOOTER_HEIGHT;
+
     const header = new TextRenderable(renderer, {
         id: "amulets-header",
         width: "100%",
-        height: 1,
+        height: HEADER_HEIGHT,
         flexShrink: 0,
         wrapMode: "none",
         fg: theme.text,
@@ -135,7 +144,7 @@ export function mountAmuletsUI(
     const promptBar = new BoxRenderable(renderer, {
         id: "amulets-prompt-bar",
         width: "100%",
-        height: 1,
+        height: PROMPT_BAR_HEIGHT,
         flexShrink: 0,
         flexDirection: "row",
         gap: 0,
@@ -177,7 +186,7 @@ export function mountAmuletsUI(
     const footer = new TextRenderable(renderer, {
         id: "amulets-footer",
         width: "100%",
-        height: 1,
+        height: FOOTER_HEIGHT,
         flexShrink: 0,
         wrapMode: "none",
         fg: theme.text,
@@ -200,7 +209,7 @@ export function mountAmuletsUI(
     const rowCache: RowCache[] = [];
 
     function getListHeight(): number {
-        return Math.max(1, Number(renderer.height) - 3);
+        return Math.max(1, Number(renderer.height) - CHROME_ROWS);
     }
 
     function getRendererWidth(): number {
@@ -789,12 +798,14 @@ export function mountAmuletsUI(
 
     // Render immediately with ANSI defaults, then apply surface tints if OSC palette queries respond.
     render();
-    void renderer
-        .getPalette({ size: 16, timeout: 400 })
-        .then(applyTheme)
-        .catch(() => {
-            // Headless/test renderer or terminal without OSC palette support.
-        });
+    if (!isNoColorEnabled()) {
+        void renderer
+            .getPalette({ size: 16, timeout: 400 })
+            .then(applyTheme)
+            .catch(() => {
+                // Headless/test renderer or terminal without OSC palette support.
+            });
+    }
 
     if (state.session && (options.refreshOnStart || state.repos.length === 0)) {
         void actions.startSync();

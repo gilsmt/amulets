@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+    chmodSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
+    readFileSync,
     rmSync,
     symlinkSync,
     writeFileSync,
@@ -743,6 +745,113 @@ describe("data access security regressions", () => {
             } else {
                 process.env.XDG_CACHE_HOME = prevCacheHome;
             }
+        }
+    });
+
+    test("cloneRepo passes shallow flag, HTTPS auth header env, and commits staging dir", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-git-shim-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const logFile = join(root, "git.log");
+        const shimPath = join(binDir, "git");
+        const prevPath = process.env.PATH;
+
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(cloneDir, { recursive: true });
+        writeFileSync(
+            shimPath,
+            `#!/bin/sh
+set -eu
+printf 'ARGS=%s\\n' "$*" > "${logFile}"
+printf 'PROMPT=%s\\n' "\${GIT_TERMINAL_PROMPT:-}" >> "${logFile}"
+printf 'COUNT=%s\\n' "\${GIT_CONFIG_COUNT:-}" >> "${logFile}"
+printf 'KEY0=%s\\n' "\${GIT_CONFIG_KEY_0:-}" >> "${logFile}"
+printf 'VAL0=%s\\n' "\${GIT_CONFIG_VALUE_0:-}" >> "${logFile}"
+for last; do :; done
+mkdir -p "$last/.git"
+printf 'Cloning into repo...\\n' >&2
+`,
+            "utf8",
+        );
+        chmodSync(shimPath, 0o755);
+        process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+
+        const progress: string[] = [];
+        try {
+            const target = await cloneRepo(
+                makeRepo("acme", "widget"),
+                { cloneDir, protocol: "https", shallow: true },
+                (line) => progress.push(line),
+                "ghp_secret_token",
+            );
+            expect(target).toBe(join(cloneDir, "acme", "widget"));
+            expect(existsSync(join(target, ".git"))).toBe(true);
+            expect(progress).toEqual(["Cloning into repo..."]);
+
+            const log = readFileSync(logFile, "utf8");
+            const expectedBasic = Buffer.from(
+                "x-access-token:ghp_secret_token",
+                "utf8",
+            ).toString("base64");
+            expect(log).toContain("clone --progress --depth 1 -- ");
+            expect(log).not.toContain("ghp_secret_token");
+            expect(log).toContain("PROMPT=0");
+            expect(log).toContain("COUNT=1");
+            expect(log).toContain("KEY0=http.https://github.com/.extraheader");
+            expect(log).toContain(`VAL0=Authorization: basic ${expectedBasic}`);
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test("cloneRepo aborts in-flight git process and cleans staging dir on signal abort", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-git-abort-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const shimPath = join(binDir, "git");
+        const prevPath = process.env.PATH;
+
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(cloneDir, { recursive: true });
+        writeFileSync(
+            shimPath,
+            `#!/bin/sh
+set -eu
+for last; do :; done
+mkdir -p "$last"
+printf 'started\\n' >&2
+exec sleep 30
+`,
+            "utf8",
+        );
+        chmodSync(shimPath, 0o755);
+        process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+
+        const controller = new AbortController();
+        try {
+            await expect(
+                cloneRepo(
+                    makeRepo("acme", "slow"),
+                    { cloneDir, protocol: "https", shallow: false },
+                    () => controller.abort(),
+                    undefined,
+                    controller.signal,
+                ),
+            ).rejects.toThrow();
+            expect(existsSync(join(cloneDir, "acme"))).toBe(false);
+            expect(readdirSync(cloneDir)).toEqual([]);
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            rmSync(root, { recursive: true, force: true });
         }
     });
 });

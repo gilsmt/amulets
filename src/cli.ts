@@ -293,6 +293,15 @@ function recordBestEffort(
     }
 }
 
+async function fetchAndCacheStarredRepos(
+    deps: CliDeps,
+    session: AuthSession,
+): Promise<StarredRepo[]> {
+    const result = await deps.fetchAllStarredRepos({ token: session.token });
+    deps.saveStarCache(session.login, result.repos, result.totalCount);
+    return result.repos;
+}
+
 async function resolveStarredRepo(
     deps: CliDeps,
     session: AuthSession,
@@ -308,9 +317,8 @@ async function resolveStarredRepo(
             : undefined;
     if (fromCache) return fromCache;
 
-    const result = await deps.fetchAllStarredRepos({ token: session.token });
-    deps.saveStarCache(session.login, result.repos, result.totalCount);
-    const found = result.repos.find((r) => r.fullName.toLowerCase() === target);
+    const repos = await fetchAndCacheStarredRepos(deps, session);
+    const found = repos.find((r) => r.fullName.toLowerCase() === target);
     if (!found) {
         throw new Error(
             `Repository not found in @${session.login}'s stars: ${slug}\n  Search stars: amulets --print --filter "${name}"`,
@@ -825,18 +833,10 @@ export async function runCli(
         const cached = values.refresh
             ? null
             : deps.loadStarCache(authSession.login);
-        let repos = cached && isCacheFresh(cached) ? cached.repos : null;
-        if (!repos) {
-            const result = await deps.fetchAllStarredRepos({
-                token: authSession.token,
-            });
-            deps.saveStarCache(
-                authSession.login,
-                result.repos,
-                result.totalCount,
-            );
-            repos = result.repos;
-        }
+        const repos =
+            cached && isCacheFresh(cached)
+                ? cached.repos
+                : await fetchAndCacheStarredRepos(deps, authSession);
 
         const localMap =
             values.json || values.local

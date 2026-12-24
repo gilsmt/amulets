@@ -143,7 +143,7 @@ describe("browser opener", () => {
 
 describe("terminal-native theme palette", () => {
     test("defaults to terminal default foreground and ANSI indexed slots", () => {
-        const theme = buildThemePalette();
+        const theme = buildThemePalette(undefined, {});
         expect(theme.hasSurfaceTint).toBe(false);
         expect(theme.text.intent).toBe("default");
         expect(theme.accent.intent).toBe("indexed");
@@ -159,22 +159,53 @@ describe("terminal-native theme palette", () => {
     });
 
     test("derives subtle surface tints from dark and light OSC terminal colors", () => {
-        const dark = buildThemePalette({
-            defaultForeground: "#e2e8f0",
-            defaultBackground: "#101419",
-            palette: [],
-        });
+        const dark = buildThemePalette(
+            {
+                defaultForeground: "#e2e8f0",
+                defaultBackground: "#101419",
+                palette: [],
+            },
+            {},
+        );
         expect(dark.hasSurfaceTint).toBe(true);
         expect(dark.chromeBg).not.toBe("transparent");
         expect(dark.selectedBg).not.toBe("transparent");
 
-        const light = buildThemePalette({
-            defaultForeground: "#1e293b",
-            defaultBackground: "#fafafa",
-            highlightBackground: "#dbeafe",
-            palette: [],
-        });
+        const light = buildThemePalette(
+            {
+                defaultForeground: "#1e293b",
+                defaultBackground: "#fafafa",
+                highlightBackground: "#dbeafe",
+                palette: [],
+            },
+            {},
+        );
         expect(light.hasSurfaceTint).toBe(true);
         expect(light.selectedBg).not.toBe("transparent");
+    });
+
+    test("disables ANSI and RGB colors when NO_COLOR is non-empty", () => {
+        const oscColors = {
+            defaultForeground: "#e2e8f0",
+            defaultBackground: "#101419",
+            highlightBackground: "#334155",
+            palette: ["#000000", "#ff0000", "#00ff00"],
+        };
+        const plain = buildThemePalette(oscColors, { NO_COLOR: "1" });
+        expect(plain.hasSurfaceTint).toBe(false);
+        expect(plain.text.intent).toBe("default");
+        expect(plain.muted.intent).toBe("default");
+        expect(plain.accent.intent).toBe("default");
+        expect(plain.green.intent).toBe("default");
+        expect(plain.yellow.intent).toBe("default");
+        expect(plain.red.intent).toBe("default");
+        expect(plain.chromeBg).toBe("transparent");
+        expect(plain.rowBg).toBe("transparent");
+        expect(plain.selectedBg).toBe("transparent");
+
+        // Empty NO_COLOR leaves colors enabled per no-color.org.
+        const empty = buildThemePalette(oscColors, { NO_COLOR: "" });
+        expect(empty.hasSurfaceTint).toBe(true);
+        expect(empty.accent.intent).toBe("indexed");
     });
 });

@@ -72,6 +72,13 @@ function pickSelectedBg(
     return mixRgb(bgRgb, fgRgb, 0.13);
 }
 
+export function isNoColorEnabled(
+    env: NodeJS.ProcessEnv = process.env,
+): boolean {
+    const value = env.NO_COLOR;
+    return value !== undefined && value !== "";
+}
+
 /**
  * Uses ANSI indexed slots (SGR 38;5;n) and the terminal default foreground
  * (SGR 39) so colors match light and dark themes on the first frame.
@@ -80,7 +87,24 @@ function pickSelectedBg(
  */
 export function buildThemePalette(
     colors?: Partial<TerminalColors> | null,
+    env: NodeJS.ProcessEnv = process.env,
 ): ThemePalette {
+    if (isNoColorEnabled(env)) {
+        const text = RGBA.defaultForeground();
+        return {
+            text,
+            muted: text,
+            accent: text,
+            green: text,
+            yellow: text,
+            red: text,
+            chromeBg: "transparent",
+            rowBg: "transparent",
+            selectedBg: "transparent",
+            hasSurfaceTint: false,
+        };
+    }
+
     const palette = colors?.palette ?? [];
     const fgHex = colors?.defaultForeground ?? undefined;
     const bgHex = colors?.defaultBackground ?? undefined;
