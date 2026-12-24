@@ -664,6 +664,7 @@ export function createUIActions(ctx: ActionsContext) {
         state.session = null;
         state.repos = [];
         state.localRepos.clear();
+        state.query = "";
         recomputeFilter(state, ctx.getListHeight());
         ctx.setMode({ kind: "browse" });
 

@@ -91,7 +91,10 @@ fi
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR" amulets
 mkdir -p "$INSTALL_DIR"
-install -m 755 "${TMP_DIR}/amulets" "${INSTALL_DIR}/amulets"
+STAGED_BIN="${INSTALL_DIR}/.amulets.tmp.$$"
+trap 'rm -rf "$TMP_DIR" "$STAGED_BIN"' EXIT
+install -m 755 "${TMP_DIR}/amulets" "$STAGED_BIN"
+mv -f "$STAGED_BIN" "${INSTALL_DIR}/amulets"
 
 echo "Installed amulets to ${INSTALL_DIR}/amulets"
 case ":${PATH}:" in

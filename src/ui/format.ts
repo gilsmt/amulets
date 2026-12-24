@@ -128,12 +128,13 @@ export function formatRow(
     const showStars = width >= 50;
     const langWidth = showLang ? 12 : 0;
     const starsWidth = showStars ? 7 : 0;
+    const availableForName = Math.max(
+        0,
+        width - fixedPrefix - langWidth - starsWidth,
+    );
     const nameWidth = Math.min(
-        36,
-        Math.max(
-            18,
-            Math.floor((width - fixedPrefix - langWidth - starsWidth) * 0.45),
-        ),
+        availableForName,
+        Math.min(36, Math.max(18, Math.floor(availableForName * 0.45))),
     );
     const gaps = (showLang ? 1 : 0) + (showStars ? 1 : 0) + 1;
     const descWidth = Math.max(
@@ -304,12 +305,19 @@ export function formatPromptBar(
         return { showInput: false, prefix: "", status: "", placeholder: "" };
     }
 
-    const queryPrefix = state.query.length > 0 ? ` /${state.query} ` : "";
+    let queryPrefix = "";
+    let queryPrefixWidth = 0;
+    if (state.query.length > 0) {
+        const maxQueryWidth = Math.max(8, Math.floor(safeWidth * 0.35));
+        const measured = measureAndTruncate(
+            ` /${state.query}`,
+            maxQueryWidth - 1,
+        );
+        queryPrefix = `${measured.text} `;
+        queryPrefixWidth = measured.width + 1;
+    }
     const prefix = queryPrefix ? t`${fg(theme.accent)(queryPrefix)}` : "";
-    const remaining = Math.max(
-        10,
-        safeWidth - (Bun.stringWidth(queryPrefix) | 0),
-    );
+    const remaining = Math.max(10, safeWidth - queryPrefixWidth);
 
     if (state.status) {
         const text = truncate(` ${state.status.text}`, remaining);

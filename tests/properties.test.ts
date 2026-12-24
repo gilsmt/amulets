@@ -72,7 +72,7 @@ propTest(
     "formatRow never renders wider than the row",
     property(
         gen.stringOf(descriptionUnit, { maxLength: 60 }),
-        gen.int({ min: 24, max: 140 }),
+        gen.int({ min: 4, max: 140 }),
         gen.bool(),
         gen.int({ min: 0, max: 200_000 }),
         (description, width, isSelected, stars, cx) => {

@@ -913,4 +913,102 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("truncates long browse-mode filter prefix so prompt bar actions stay visible", async () => {
+        const setup = await createTestRenderer({ width: 80, height: 14 });
+        const longQuery =
+            "special-filter-query-that-is-way-too-long-for-an-80-column-terminal-bar";
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: [
+                    {
+                        ...makeRepos(1)[0]!,
+                        description: longQuery,
+                    },
+                ],
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    findLocalRepoPath: () => null,
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("/");
+            await setup.renderOnce();
+            await setup.mockInput.typeText(longQuery);
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+
+            expect(ui.getState().mode).toBe("browse");
+            const frame = setup.captureCharFrame();
+            expect(frame).toContain("…");
+            expect(frame).toContain("[o] github");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("clears active filter query when signing out", async () => {
+        const setup = await createTestRenderer({ width: 96, height: 14 });
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "keychain",
+                },
+                initialRepos: makeRepos(3),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    findLocalRepoPath: () => null,
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    deleteKeychainToken: async () => true,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("/");
+            await setup.renderOnce();
+            await setup.mockInput.typeText("special");
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            expect(ui.getState().query).toBe("special");
+
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            setup.mockInput.pressKey("4");
+            await flushAsync();
+            await setup.renderOnce();
+
+            expect(ui.getState().mode).toBe("browse");
+            expect(ui.getState().query).toBe("");
+            expect(ui.getState().totalRepos).toBe(0);
+        } finally {
+            await setup.dispose();
+        }
+    });
 });
