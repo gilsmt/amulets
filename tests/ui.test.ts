@@ -1508,7 +1508,7 @@ describe("amulets TUI", () => {
                 name: "safe",
                 language: "\x1b[31mRust\x1b[0m",
                 description:
-                    "Clean\x1b]8;;https://evil.example\x07Link\x1b]8;;\x07\fone\u00a0\u00a0two\x07!",
+                    "Clean\x1b]8;;https://evil.example\x07Link\x1b]8;;\x07\x9b31m\x1bP1+q\x1b\\\fone\u00a0\u00a0two\x07!",
             },
         ];
         const local = new Map<string, string>([

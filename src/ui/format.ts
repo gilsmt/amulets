@@ -20,7 +20,7 @@ function isNonWhitespaceControlByte(code: number): boolean {
     );
 }
 
-// Strip CSI/OSC terminal escapes and non-whitespace control bytes, preserving ECMAScript whitespace normalization.
+// Strip ANSI/OSC/DCS terminal escapes and non-whitespace control bytes while preserving ECMAScript whitespace normalization.
 function sanitizeRemoteText(str: string): string {
     const len = str.length;
     if (len === 0) return "";
@@ -44,40 +44,12 @@ function sanitizeRemoteText(str: string): string {
     }
     if (!needsClean) return str;
 
+    const stripped = Bun.stripANSI(str);
     let out = "";
-    for (let i = 0; i < len; i++) {
-        const code = str.charCodeAt(i);
-        if (code === 0x1b) {
-            const next = i + 1 < len ? str.charCodeAt(i + 1) : -1;
-            if (next === 0x5b) {
-                i += 2;
-                while (i < len) {
-                    const b = str.charCodeAt(i);
-                    if (b >= 0x40 && b <= 0x7e) break;
-                    i++;
-                }
-            } else if (next === 0x5d) {
-                i += 2;
-                while (i < len) {
-                    const b = str.charCodeAt(i);
-                    if (b === 0x07) break;
-                    if (
-                        b === 0x1b &&
-                        i + 1 < len &&
-                        str.charCodeAt(i + 1) === 0x5c
-                    ) {
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
-            } else if (next >= 0x40 && next <= 0x5f) {
-                i++;
-            }
-            continue;
+    for (let i = 0; i < stripped.length; i++) {
+        if (!isNonWhitespaceControlByte(stripped.charCodeAt(i))) {
+            out += stripped[i]!;
         }
-        if (isNonWhitespaceControlByte(code)) continue;
-        out += str[i]!;
     }
     return out.replace(/\s+/g, " ").trim();
 }
