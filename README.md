@@ -21,7 +21,7 @@ amulets is a minimal TUI for browsing your GitHub starred projects, cloning the 
 curl -fsSL https://raw.githubusercontent.com/gilsmt/amulets/master/install.sh | sh
 ```
 
-_(Installs to `~/.local/bin/amulets`. Override with `AMULETS_INSTALL_DIR`. Alternatively, pin a version with `AMULETS_VERSION=v0.1.0`.)_
+_(Installs to `~/.local/bin/amulets`. Override with `AMULETS_INSTALL_DIR`.)_
 
 Or via npm / bun (requires Node `>= 20` on macOS or Linux glibc):
 
