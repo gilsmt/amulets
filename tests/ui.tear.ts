@@ -93,7 +93,7 @@ type Act =
     | { op: "toggleProtocol" }
     | { op: "openEditor" }
     | { op: "openBrowser" }
-    | { op: "startSync" }
+    | { op: "toggleLocalOnly" }
     | { op: "deliverSyncPage" }
     | { op: "finishSync" }
     | { op: "failSync" }
@@ -317,8 +317,8 @@ const appHost = host<AppInstance, Act, null, Snap>({
             case "openBrowser":
                 app.setup.mockInput.pressKey("o");
                 break;
-            case "startSync":
-                app.setup.mockInput.pressKey("r");
+            case "toggleLocalOnly":
+                app.setup.mockInput.pressKey("l");
                 break;
             case "deliverSyncPage": {
                 const sync = app.pendingSyncs[0];
@@ -424,7 +424,7 @@ export default test<Act, State, { app: typeof appHost }>({
                 choice({ op: "toggleProtocol" }),
                 choice({ op: "openEditor" }),
                 choice({ op: "openBrowser" }),
-                choice({ op: "startSync" }, 2),
+                choice({ op: "toggleLocalOnly" }, 2),
                 choice({ op: "openAuth" }),
             );
         } else if (s.mode === "confirm-delete") {

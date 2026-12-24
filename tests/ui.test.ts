@@ -1011,4 +1011,102 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("toggles local-only filter with l, updates on delete, clears on Esc, and ignores r", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 96,
+            height: 14,
+            clock,
+        });
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+            ["org-2/repo-2", "/tmp/amulets-ui-test/org-2/repo-2"],
+        ]);
+        let syncCalls = 0;
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(5),
+                refreshOnStart: false,
+                deps: {
+                    fetchStars: async () => {
+                        syncCalls++;
+                        return { repos: makeRepos(5), totalCount: 5 };
+                    },
+                    discoverLocalRepos: () => new Map(local),
+                    findLocalRepoPath: (_dir, repo) =>
+                        local.get(`${repo.owner}/${repo.name}`) ?? null,
+                    deleteLocalRepo: async (_dir, targetPath) => {
+                        for (const [slug, p] of local) {
+                            if (p === targetPath) local.delete(slug);
+                        }
+                        return targetPath;
+                    },
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            expect(ui.getState().filteredCount).toBe(5);
+            expect(ui.getState().localOnly).toBe(false);
+
+            // Pressing r does not trigger manual sync anymore.
+            setup.mockInput.pressKey("r");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(syncCalls).toBe(0);
+
+            // Pressing l filters to local-only repos.
+            setup.mockInput.pressKey("l");
+            await setup.renderOnce();
+            expect(ui.getState().localOnly).toBe(true);
+            expect(ui.getState().filteredCount).toBe(2);
+            const localFrame = setup.captureCharFrame();
+            expect(localFrame).toContain("[local]");
+            expect(localFrame).toContain("l all");
+            expect(localFrame).toContain("org-0/repo-0");
+            expect(localFrame).toContain("org-2/repo-2");
+            expect(localFrame).not.toContain("org-1/repo-1");
+
+            // Deleting a local repo while local-only is active removes it from the filtered list.
+            setup.mockInput.pressEnter();
+            await setup.renderOnce();
+            setup.mockInput.pressKey("y");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(ui.getState().localOnly).toBe(true);
+            expect(ui.getState().filteredCount).toBe(1);
+
+            // Pressing l again restores all repos.
+            setup.mockInput.pressKey("l");
+            await setup.renderOnce();
+            expect(ui.getState().localOnly).toBe(false);
+            expect(ui.getState().filteredCount).toBe(5);
+
+            // Esc clears local-only filter before quitting.
+            setup.mockInput.pressKey("l");
+            await setup.renderOnce();
+            expect(ui.getState().localOnly).toBe(true);
+            setup.mockInput.pressEscape();
+            clock.advance(60);
+            await setup.renderOnce();
+            expect(ui.getState().localOnly).toBe(false);
+            expect(ui.getState().filteredCount).toBe(5);
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

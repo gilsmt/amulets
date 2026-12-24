@@ -75,9 +75,9 @@ Keybindings (TUI):
   e                   Open local repo in primary editor
   o                   Open repo on GitHub in primary browser
   /                   Filter repositories
+  l                   Toggle local-only repositories
   c                   Configure clone directory
   p                   Toggle clone protocol (https/ssh)
-  r                   Refresh stars from GitHub
   a                   Authentication menu
   q / Esc             Quit (Esc clears active filter first)
 `;

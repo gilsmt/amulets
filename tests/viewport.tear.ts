@@ -59,7 +59,7 @@ type Act =
     | { op: "submitFilter" }
     | { op: "escape" }
     | { op: "resize"; width: number; height: number }
-    | { op: "startSync" }
+    | { op: "toggleLocalOnly" }
     | { op: "finishSync"; count: number };
 
 interface Snap {
@@ -201,8 +201,8 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 app.height = a.height;
                 app.setup.resize(a.width, a.height);
                 break;
-            case "startSync":
-                app.setup.mockInput.pressKey("r");
+            case "toggleLocalOnly":
+                app.setup.mockInput.pressKey("l");
                 break;
             case "finishSync": {
                 const resolve = app.pendingSync;
@@ -276,7 +276,7 @@ export default test<Act, Record<string, never>, { vp: typeof viewportHost }>({
                 choice({ op: "jumpTop" }),
                 choice({ op: "jumpBottom" }),
                 choice({ op: "openFilter" }, 2),
-                choice({ op: "startSync" }),
+                choice({ op: "toggleLocalOnly" }),
             );
         } else if (s.mode === "filter") {
             list.push(

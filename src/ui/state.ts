@@ -39,6 +39,7 @@ export interface UIState {
     localRepos: Map<string, string>;
     busyRepos: Set<string>;
     query: string;
+    localOnly: boolean;
     filteredIndices: number[];
     selectedIdx: number;
     scrollOffset: number;
@@ -51,6 +52,7 @@ export interface UIState {
 interface UISnapshot {
     readonly mode: UIMode["kind"];
     readonly query: string;
+    readonly localOnly: boolean;
     readonly selectedIdx: number;
     readonly scrollOffset: number;
     readonly totalRepos: number;
@@ -81,6 +83,7 @@ export function createUIState(
         localRepos,
         busyRepos: new Set(),
         query: "",
+        localOnly: false,
         filteredIndices: filterRepos(ownedRepos, ""),
         selectedIdx: 0,
         scrollOffset: 0,
@@ -121,7 +124,19 @@ export function recomputeFilter(
     listHeight: number,
     preserveSelection = false,
 ): void {
-    state.filteredIndices = filterRepos(state.repos, state.query);
+    const matched = filterRepos(state.repos, state.query);
+    if (state.localOnly) {
+        const localIndices: number[] = [];
+        for (const idx of matched) {
+            const repo = state.repos[idx];
+            if (repo && state.localRepos.has(repo.fullName)) {
+                localIndices.push(idx);
+            }
+        }
+        state.filteredIndices = localIndices;
+    } else {
+        state.filteredIndices = matched;
+    }
     if (!preserveSelection) {
         state.selectedIdx = 0;
         state.scrollOffset = 0;
@@ -167,6 +182,7 @@ export function getUISnapshot(state: UIState): UISnapshot {
     return {
         mode: state.mode.kind,
         query: state.query,
+        localOnly: state.localOnly,
         selectedIdx: state.selectedIdx,
         scrollOffset: state.scrollOffset,
         totalRepos: state.repos.length,

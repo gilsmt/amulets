@@ -93,9 +93,9 @@ amulets --logout                 # Remove stored Keychain token
 | `e`              | Open local repo in primary editor (`$VISUAL`, `$EDITOR`, or detected IDE/editor) |
 | `o`              | Open repo on GitHub in primary browser                                           |
 | `/`              | Filter repositories                                                              |
+| `l`              | Toggle local-only repositories                                                   |
 | `c`              | Configure clone directory                                                        |
 | `p`              | Toggle clone protocol (`https` / `ssh`)                                          |
-| `r`              | Refresh stars from GitHub                                                        |
 | `a`              | Authentication menu                                                              |
 | `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                       |
 

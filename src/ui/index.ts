@@ -608,8 +608,9 @@ export function mountAmuletsUI(
             requestExit();
         } else if (key.name === "escape") {
             key.stopPropagation();
-            if (state.query.length > 0) {
+            if (state.query.length > 0 || state.localOnly) {
                 state.query = "";
+                state.localOnly = false;
                 recomputeFilter(state, getListHeight());
                 render();
             } else {
@@ -645,12 +646,15 @@ export function mountAmuletsUI(
         } else if (key.name === "/" || key.sequence === "/") {
             key.stopPropagation();
             setMode({ kind: "filter" });
+        } else if (key.name === "l") {
+            key.stopPropagation();
+            state.localOnly = !state.localOnly;
+            state.status = null;
+            recomputeFilter(state, getListHeight());
+            render();
         } else if (key.name === "c") {
             key.stopPropagation();
             setMode({ kind: "config-dir" });
-        } else if (key.name === "r") {
-            key.stopPropagation();
-            void (state.session ? actions.startSync() : actions.openAuthMenu());
         } else if (key.name === "p") {
             key.stopPropagation();
             actions.toggleProtocol();

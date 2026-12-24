@@ -166,6 +166,9 @@ export function createUIActions(ctx: ActionsContext) {
                     deps.discoverLocalRepos(state.config.cloneDir),
                     state.repos,
                 );
+                if (state.localOnly) {
+                    recomputeFilter(state, ctx.getListHeight(), true);
+                }
             }
             state.status = { text: okMessage, tone: "ok" };
             return true;
@@ -326,6 +329,9 @@ export function createUIActions(ctx: ActionsContext) {
         const discoveredPath = deps.findLocalRepoPath(cloneDirSnapshot, repo);
         if (discoveredPath) {
             state.localRepos.set(repo.fullName, discoveredPath);
+            if (state.localOnly) {
+                recomputeFilter(state, ctx.getListHeight(), true);
+            }
             setStatus(
                 `Already local at ${formatShortPath(discoveredPath)}`,
                 "ok",
@@ -378,6 +384,9 @@ export function createUIActions(ctx: ActionsContext) {
                 state.repos.some((r) => r.fullName === repo.fullName)
             ) {
                 state.localRepos.set(repo.fullName, clonedPath);
+                if (state.localOnly) {
+                    recomputeFilter(state, ctx.getListHeight(), true);
+                }
             }
             recordInteraction(repo.fullName, "cloned", clonedPath);
             setStatus(
@@ -431,6 +440,9 @@ export function createUIActions(ctx: ActionsContext) {
                     state.localRepos.set(repo.fullName, anotherCopy);
                 } else {
                     state.localRepos.delete(repo.fullName);
+                }
+                if (state.localOnly) {
+                    recomputeFilter(state, ctx.getListHeight(), true);
                 }
             }
             recordInteraction(repo.fullName, "deleted", removed);
@@ -665,6 +677,7 @@ export function createUIActions(ctx: ActionsContext) {
         state.repos = [];
         state.localRepos.clear();
         state.query = "";
+        state.localOnly = false;
         recomputeFilter(state, ctx.getListHeight());
         ctx.setMode({ kind: "browse" });
 

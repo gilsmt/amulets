@@ -230,9 +230,13 @@ export function formatStaticView(
     if (state.filteredIndices.length === 0) {
         const message = state.sync
             ? "Fetching starred repositories…"
-            : state.query.length > 0
-              ? `No starred repositories match "${state.query}"`
-              : "No starred repositories found.";
+            : state.localOnly && state.query.length > 0
+              ? `No local repositories match "${state.query}" (press l for all)`
+              : state.localOnly
+                ? "No local repositories cloned yet (press l for all)"
+                : state.query.length > 0
+                  ? `No starred repositories match "${state.query}"`
+                  : "No starred repositories found.";
         return ["", t`  ${mutedText(message, theme)}`];
     }
 
@@ -307,16 +311,23 @@ export function formatPromptBar(
 
     let queryPrefix = "";
     let queryPrefixWidth = 0;
-    if (state.query.length > 0) {
-        const maxQueryWidth = Math.max(8, Math.floor(safeWidth * 0.35));
-        const measured = measureAndTruncate(
-            ` /${state.query}`,
-            maxQueryWidth - 1,
-        );
+    const rawPrefix =
+        state.localOnly && state.query.length > 0
+            ? ` [local] /${state.query}`
+            : state.localOnly
+              ? " [local]"
+              : state.query.length > 0
+                ? ` /${state.query}`
+                : "";
+    if (rawPrefix.length > 0) {
+        const maxPrefixWidth = Math.max(10, Math.floor(safeWidth * 0.35));
+        const measured = measureAndTruncate(rawPrefix, maxPrefixWidth - 1);
         queryPrefix = `${measured.text} `;
         queryPrefixWidth = measured.width + 1;
     }
-    const prefix = queryPrefix ? t`${fg(theme.accent)(queryPrefix)}` : "";
+    const prefix = queryPrefix
+        ? t`${fg(state.localOnly ? theme.green : theme.accent)(queryPrefix)}`
+        : "";
     const remaining = Math.max(10, safeWidth - queryPrefixWidth);
 
     if (state.status) {
@@ -416,11 +427,13 @@ export function formatFooter(
         case "auth-device":
             hints = " waiting for GitHub · esc cancel";
             break;
-        default:
+        default: {
+            const localHint = state.localOnly ? "l all" : "l local";
             hints = isSelectedCloned
-                ? ` ↑/↓ move · e ${editorLabel} · o github · ↵/␣ delete · / filter · c dir · p proto · r sync · a auth · q quit`
-                : " ↑/↓ move · ↵/␣ clone · o github · / filter · c dir · p proto · r sync · a auth · q quit";
+                ? ` ↑/↓ move · e ${editorLabel} · o github · ↵/␣ delete · / filter · ${localHint} · c dir · p proto · a auth · q quit`
+                : ` ↑/↓ move · ↵/␣ clone · o github · / filter · ${localHint} · c dir · p proto · a auth · q quit`;
             break;
+        }
     }
 
     return t`${mutedText(padToWidth(hints, safeWidth, "end"), theme)}`;
