@@ -10,11 +10,6 @@ interface StatusBanner {
     readonly tone: StatusTone;
 }
 
-interface SyncState {
-    readonly controller: AbortController;
-    progress: string;
-}
-
 export type UIMode =
     | { kind: "browse" }
     | { kind: "filter" }
@@ -42,7 +37,7 @@ export interface UIState {
     selectedIdx: number;
     scrollOffset: number;
     mode: UIMode;
-    sync: SyncState | null;
+    sync: AbortController | null;
     status: StatusBanner | null;
     destroyed: boolean;
 }

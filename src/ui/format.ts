@@ -161,10 +161,9 @@ export function formatHeader(
     const sortPart =
         state.sortMode !== "starred" ? ` · by ${state.sortMode}` : "";
     const dirPart = `${formatShortPath(state.config.cloneDir)} (${state.config.protocol})`;
-    const syncPart = state.sync ? ` · syncing ${state.sync.progress}` : "";
 
     const leftText = ` amulets · ${userPart}`;
-    const rightText = ` ${countPart} ★ · ${localPart}${sortPart} · ${dirPart}${syncPart} `;
+    const rightText = ` ${countPart} ★ · ${localPart}${sortPart} · ${dirPart} `;
     const leftWidth = Bun.stringWidth(leftText) | 0;
     const availableRight = Math.max(0, safeWidth - leftWidth);
     const rightMeasured = measureAndTruncate(rightText, availableRight);

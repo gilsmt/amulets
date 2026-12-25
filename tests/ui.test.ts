@@ -1441,6 +1441,8 @@ describe("amulets TUI", () => {
             });
 
             await setup.renderOnce();
+            // Background sync stays silent in the header.
+            expect(setup.captureCharFrame()).not.toContain("syncing");
             // User selects second repo (org-1/repo-1) and copies its URL while sync is in flight.
             setup.mockInput.pressKey("j");
             await setup.renderOnce();

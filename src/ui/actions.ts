@@ -150,7 +150,7 @@ export function createUIActions(ctx: ActionsContext) {
     }
 
     function cancelSync(): void {
-        state.sync?.controller.abort();
+        state.sync?.abort();
         state.sync = null;
     }
 
@@ -259,9 +259,7 @@ export function createUIActions(ctx: ActionsContext) {
         const activeSession = state.session;
         const opEpoch = sessionEpoch;
         const controller = new AbortController();
-        const syncState = { controller, progress: "0" };
-        state.sync = syncState;
-        ctx.render();
+        state.sync = controller;
 
         const isSyncStale = () =>
             isSessionStale(opEpoch, controller.signal) ||
@@ -269,6 +267,9 @@ export function createUIActions(ctx: ActionsContext) {
 
         // Keep cached rows visible during warm sync so partial pages do not shrink the list.
         const hadReposAtStart = state.repos.length > 0;
+        if (!hadReposAtStart) {
+            ctx.render();
+        }
         const streamed: StarredRepo[] = [];
         // Scan cloneDir once for a cold sync so multi-page streaming does not walk disk per page.
         let coldScanDir = state.config.cloneDir;
@@ -279,45 +280,37 @@ export function createUIActions(ctx: ActionsContext) {
             const result = await deps.fetchStarredRepos({
                 token: activeSession.token,
                 signal: controller.signal,
-                onPage(pageRepos, loaded, total) {
-                    if (isSyncStale()) return;
+                onPage(pageRepos) {
+                    if (hadReposAtStart || isSyncStale()) return;
                     for (const repo of pageRepos) {
                         streamed.push(repo);
                     }
-                    syncState.progress =
-                        total > 0 ? `${loaded}/${total}` : `${loaded}`;
-                    if (!hadReposAtStart) {
-                        const snapshot: StarredRepo[] = [];
-                        for (const repo of streamed) {
-                            snapshot.push(repo);
-                        }
-                        state.repos = snapshot;
-                        if (state.config.cloneDir !== coldScanDir) {
-                            coldScanDir = state.config.cloneDir;
-                            coldDiscovered =
-                                deps.discoverLocalRepos(coldScanDir);
-                            state.localRepos = matchLocalRepos(
-                                coldDiscovered,
-                                state.repos,
+                    const snapshot: StarredRepo[] = [];
+                    for (const repo of streamed) {
+                        snapshot.push(repo);
+                    }
+                    state.repos = snapshot;
+                    if (state.config.cloneDir !== coldScanDir) {
+                        coldScanDir = state.config.cloneDir;
+                        coldDiscovered = deps.discoverLocalRepos(coldScanDir);
+                        state.localRepos = matchLocalRepos(
+                            coldDiscovered,
+                            state.repos,
+                        );
+                    } else if (coldDiscovered && coldDiscovered.size > 0) {
+                        for (const repo of pageRepos) {
+                            const localPath = coldDiscovered.get(
+                                repo.fullName.toLowerCase(),
                             );
-                        } else if (coldDiscovered && coldDiscovered.size > 0) {
-                            for (const repo of pageRepos) {
-                                const localPath = coldDiscovered.get(
-                                    repo.fullName.toLowerCase(),
-                                );
-                                if (
-                                    localPath &&
-                                    !state.localRepos.has(repo.fullName)
-                                ) {
-                                    state.localRepos.set(
-                                        repo.fullName,
-                                        localPath,
-                                    );
-                                }
+                            if (
+                                localPath &&
+                                !state.localRepos.has(repo.fullName)
+                            ) {
+                                state.localRepos.set(repo.fullName, localPath);
                             }
                         }
-                        recomputeFilter(state, ctx.getListHeight(), true);
                     }
+                    recomputeFilter(state, ctx.getListHeight(), true);
                     ctx.render();
                 },
             });
@@ -349,7 +342,7 @@ export function createUIActions(ctx: ActionsContext) {
                 state.repos,
                 result.totalCount,
             );
-            if (state.sync === syncState) {
+            if (state.sync === controller) {
                 state.sync = null;
             }
             if (hadReposAtStart) {
@@ -362,7 +355,7 @@ export function createUIActions(ctx: ActionsContext) {
             }
         } catch (err) {
             if (isSyncStale()) return;
-            if (state.sync === syncState) {
+            if (state.sync === controller) {
                 state.sync = null;
             }
             const msg = errorMessage(err);
@@ -378,7 +371,7 @@ export function createUIActions(ctx: ActionsContext) {
                 ctx.render();
             }
         } finally {
-            if (!state.destroyed && state.sync === syncState) {
+            if (!state.destroyed && state.sync === controller) {
                 state.sync = null;
                 ctx.render();
             }
