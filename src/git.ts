@@ -28,9 +28,12 @@ const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
 const CLONE_STAGING_PREFIX = ".amulets-clone-";
 const CLONE_STAGING_RE = /^\.amulets-clone-\d+-[0-9a-f]{8}$/;
 const GIT_ERROR_LINE_RE = /^(?:fatal|error):/i;
+const SSH_ERROR_LINE_RE =
+    /^(?:Host key verification failed|ssh:|.*Permission denied\b)/i;
 const LINE_BREAK_RE = /\r?\n/;
 const GITDIR_LINE_RE = /^gitdir:\s*(.+)$/i;
 const PROGRESS_BREAK_RE = /[\r\n]+/;
+const DETACH_GIT_TTY = process.platform !== "win32";
 
 function pathExistsNoFollow(targetPath: string): boolean {
     try {
@@ -175,6 +178,7 @@ function buildGitEnv(token?: string): Record<string, string | undefined> {
     const env: Record<string, string | undefined> = {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
+        SSH_ASKPASS_REQUIRE: "never",
     };
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
@@ -194,6 +198,23 @@ function buildGitEnv(token?: string): Record<string, string | undefined> {
     return env;
 }
 
+function killGitProcess(proc: {
+    readonly pid: number;
+    readonly exitCode: number | null;
+    kill: () => void;
+}): void {
+    if (proc.exitCode !== null) return;
+    if (DETACH_GIT_TTY && proc.pid > 0) {
+        try {
+            process.kill(-proc.pid, "SIGTERM");
+            return;
+        } catch {
+            // Fall back to direct child kill if the process group already exited.
+        }
+    }
+    proc.kill();
+}
+
 async function readProgressStream(
     stream: ReadableStream<Uint8Array>,
     onProgress?: (line: string) => void,
@@ -203,11 +224,14 @@ async function readProgressStream(
     let buffer = "";
     let lastLine = "";
     let lastErrorLine = "";
+    let lastSshErrorLine = "";
 
     const recordLine = (line: string) => {
         lastLine = line;
         if (GIT_ERROR_LINE_RE.test(line)) {
             lastErrorLine = line;
+        } else if (SSH_ERROR_LINE_RE.test(line)) {
+            lastSshErrorLine = line;
         }
         onProgress?.(line);
     };
@@ -229,7 +253,12 @@ async function readProgressStream(
     if (trailing.length > 0) {
         recordLine(trailing);
     }
-    return lastErrorLine || lastLine;
+    if (lastErrorLine) {
+        return lastSshErrorLine
+            ? `${lastErrorLine} (${lastSshErrorLine})`
+            : lastErrorLine;
+    }
+    return lastSshErrorLine || lastLine;
 }
 
 function resolveContainedTarget(
@@ -550,16 +579,18 @@ export async function pullLocalRepo(
         throw new Error("Pull cancelled");
     }
 
+    // Detach from the controlling TTY so OpenSSH cannot prompt on /dev/tty and corrupt the TUI.
     const proc = Bun.spawn(
         ["git", "-C", realTarget, "pull", "--ff-only", "--progress"],
         {
             stdin: "ignore",
             stdout: "pipe",
             stderr: "pipe",
+            detached: DETACH_GIT_TTY,
             env,
         },
     );
-    const onAbort = () => proc.kill();
+    const onAbort = () => killGitProcess(proc);
     signal?.addEventListener("abort", onAbort, { once: true });
 
     try {
@@ -647,13 +678,15 @@ export async function cloneRepo(
         }
     };
 
+    // Detach from the controlling TTY so OpenSSH cannot prompt on /dev/tty and corrupt the TUI.
     const proc = Bun.spawn(args, {
         stdin: "ignore",
         stdout: "ignore",
         stderr: "pipe",
+        detached: DETACH_GIT_TTY,
         env,
     });
-    const onAbort = () => proc.kill();
+    const onAbort = () => killGitProcess(proc);
     signal?.addEventListener("abort", onAbort, { once: true });
 
     let committed = false;

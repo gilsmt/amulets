@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+    chmodSync,
+    mkdirSync,
+    mkdtempSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -156,6 +162,85 @@ try {
             const code = await proc.exited;
             expect(code).toBe(0);
             expect(output).toContain("\x1b[?1049l");
+        } finally {
+            try {
+                proc.kill("SIGKILL");
+            } catch {
+                // Already exited.
+            }
+            proc.terminal?.close();
+        }
+    });
+
+    test("cloneRepo detaches from controlling /dev/tty so SSH prompts cannot corrupt the TUI", async () => {
+        if (process.platform === "win32") return;
+        const root = makeTempDir("amulets-pty-git-tty-");
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(cloneDir, { recursive: true });
+        const fakeGit = join(binDir, "git");
+        writeFileSync(
+            fakeGit,
+            `#!/bin/sh
+if (printf 'LEAKED_TTY_PROMPT\\n' > /dev/tty) 2>/dev/null; then
+    exit 99
+fi
+printf 'Host key verification failed.\\nfatal: Could not read from remote repository.\\n' >&2
+exit 128
+`,
+            "utf8",
+        );
+        chmodSync(fakeGit, 0o755);
+
+        const script = `
+import { cloneRepo } from "./src/git.ts";
+try {
+    await cloneRepo(
+        {
+            fullName: "acme/widget",
+            owner: "acme",
+            name: "widget",
+            description: "",
+            language: "",
+            stars: 0,
+            isPrivate: false,
+            isFork: false,
+            isArchived: false,
+            pushedAt: "",
+            starredAt: "",
+            cloneUrl: "https://github.com/acme/widget.git",
+            sshUrl: "git@github.com:acme/widget.git",
+        },
+        { cloneDir: ${JSON.stringify(cloneDir)}, protocol: "ssh", shallow: false },
+    );
+    console.log("UNEXPECTED_OK");
+} catch (err) {
+    console.log("CLONE_ERR:" + (err instanceof Error ? err.message : String(err)));
+}
+`;
+        let output = "";
+        const proc = Bun.spawn([process.execPath, "-e", script], {
+            cwd: ROOT,
+            env: {
+                ...process.env,
+                PATH: `${binDir}:${process.env.PATH ?? ""}`,
+            },
+            terminal: {
+                cols: 80,
+                rows: 24,
+                data(_term, data) {
+                    output += new TextDecoder().decode(data);
+                },
+            },
+        });
+
+        try {
+            const code = await proc.exited;
+            expect(code).toBe(0);
+            expect(output).not.toContain("LEAKED_TTY_PROMPT");
+            expect(output).toContain("CLONE_ERR:");
+            expect(output).toContain("Host key verification failed.");
         } finally {
             try {
                 proc.kill("SIGKILL");

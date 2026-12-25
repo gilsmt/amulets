@@ -1052,4 +1052,49 @@ exit 1
             rmSync(root, { recursive: true, force: true });
         }
     });
+
+    test("cloneRepo sets SSH_ASKPASS_REQUIRE=never and surfaces SSH error detail alongside git fatal", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-ssh-err-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const logPath = join(root, "env.log");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(cloneDir, { recursive: true });
+
+        const fakeGit = join(binDir, "git");
+        writeFileSync(
+            fakeGit,
+            `#!/bin/sh
+printf 'ASKPASS=%s\\n' "\${SSH_ASKPASS_REQUIRE:-}" > "${logPath}"
+printf "Cloning into 'staging'...\\n" >&2
+printf 'git@github.com: Permission denied (publickey).\\n' >&2
+printf 'fatal: Could not read from remote repository.\\n' >&2
+printf '\\nPlease make sure you have the correct access rights\\nand the repository exists.\\n' >&2
+exit 128
+`,
+            { mode: 0o755 },
+        );
+
+        const prevPath = process.env.PATH;
+        try {
+            process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+            await expect(
+                cloneRepo(makeRepo("acme", "private-repo"), {
+                    cloneDir,
+                    protocol: "ssh",
+                    shallow: false,
+                }),
+            ).rejects.toThrow(
+                /^fatal: Could not read from remote repository\. \(git@github\.com: Permission denied \(publickey\)\.\)$/,
+            );
+            expect(readFileSync(logPath, "utf8")).toContain("ASKPASS=never");
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
 });
