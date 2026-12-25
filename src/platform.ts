@@ -15,6 +15,17 @@ export interface TerminalHooks {
 }
 
 const CLIPBOARD_TIMEOUT_MS = 2_000;
+const MACOS_APP_BUNDLE_RE = /(?:^|[\\/])([^\\/]+)\.app[\\/]Contents[\\/]/i;
+const OPEN_APP_FLAG_RE = /^-[^-]*a$/;
+const APP_SUFFIX_RE = /\.app$/i;
+const GENERIC_APP_BINARIES = new Set([
+    "cli",
+    "electron",
+    "launcher",
+    "bin",
+    "run",
+    "main",
+]);
 
 const TERMINAL_EDITORS = new Set([
     "nvim",
@@ -138,6 +149,28 @@ function isCommandAvailable(
     return which(cmd) !== null;
 }
 
+function deriveEditorLabel(
+    cmd: string,
+    args: readonly string[],
+    base: string,
+): string {
+    if (base === "open") {
+        const appFlagIdx = args.findIndex((arg) => OPEN_APP_FLAG_RE.test(arg));
+        const appTarget = appFlagIdx !== -1 ? args[appFlagIdx + 1] : undefined;
+        if (appTarget) {
+            const appName = basename(appTarget).replace(APP_SUFFIX_RE, "");
+            if (appName.length > 0) return appName.toLowerCase();
+        }
+    }
+    if (GENERIC_APP_BINARIES.has(base.toLowerCase())) {
+        const appMatch = MACOS_APP_BUNDLE_RE.exec(cmd);
+        if (appMatch?.[1]) {
+            return appMatch[1].toLowerCase();
+        }
+    }
+    return base;
+}
+
 export function parseEditorCommand(raw: string): EditorCommand | null {
     const [rawCmd, ...args] = tokenizeCommand(raw.trim());
     if (!rawCmd) return null;
@@ -145,10 +178,11 @@ export function parseEditorCommand(raw: string): EditorCommand | null {
         rawCmd.startsWith("~/") || rawCmd.startsWith(`~${sep}`)
             ? expandPath(rawCmd)
             : rawCmd;
-    const label = basename(cmd);
+    const base = basename(cmd);
+    const label = deriveEditorLabel(cmd, args, base);
     const isTerminal =
-        TERMINAL_EDITORS.has(label) ||
-        ((label === "emacs" || label === "emacsclient") &&
+        TERMINAL_EDITORS.has(base) ||
+        ((base === "emacs" || base === "emacsclient") &&
             (args.includes("-nw") || args.includes("--tty")));
     return { cmd, args, label, isTerminal };
 }

@@ -110,6 +110,40 @@ describe("editor detection", () => {
         });
     });
 
+    test("derives macOS app name for generic bundle binaries and open -a while keeping concise CLI names", () => {
+        expect(
+            parseEditorCommand(
+                "/Applications/Zed.app/Contents/MacOS/cli --wait",
+            ),
+        ).toEqual({
+            cmd: "/Applications/Zed.app/Contents/MacOS/cli",
+            args: ["--wait"],
+            label: "zed",
+            isTerminal: false,
+        });
+        expect(
+            parseEditorCommand(
+                '"/Applications/Visual Studio Code.app/Contents/MacOS/Electron"',
+            )?.label,
+        ).toBe("visual studio code");
+        expect(parseEditorCommand('open -Wa "/Applications/Zed.app"')).toEqual({
+            cmd: "open",
+            args: ["-Wa", "/Applications/Zed.app"],
+            label: "zed",
+            isTerminal: false,
+        });
+        expect(
+            parseEditorCommand(
+                '"/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"',
+            )?.label,
+        ).toBe("idea");
+        expect(
+            parseEditorCommand(
+                '"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"',
+            )?.label,
+        ).toBe("code");
+    });
+
     test("returns null when no editor is available", () => {
         expect(
             detectEditor({
