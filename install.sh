@@ -48,7 +48,7 @@ if [ "$OS" = "linux" ]; then
     fi
     if [ "$IS_MUSL" -eq 1 ]; then
         echo "amulets installer: prebuilt linux-${ARCH} binaries require glibc (musl is not yet supported)" >&2
-        echo "Build from source instead: https://github.com/${REPO}#build-from-source" >&2
+        echo "Build from source instead: https://github.com/${REPO}#optional-build-from-source" >&2
         exit 1
     fi
 fi
