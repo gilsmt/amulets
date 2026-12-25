@@ -14,6 +14,7 @@ function makeRepos(count: number): StarredRepo[] {
             i === 2 ? "special target repo" : `Sample repository #${i}`,
         language: i % 2 === 0 ? "TypeScript" : "Zig",
         stars: 1000 + i,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,
@@ -1104,6 +1105,7 @@ describe("amulets TUI", () => {
                 owner: "org",
                 name: "first",
                 stars: 10,
+                diskUsageKb: 14_540,
                 pushedAt: "2026-01-01T00:00:00Z",
                 isArchived: true,
             },
@@ -1113,6 +1115,7 @@ describe("amulets TUI", () => {
                 owner: "org",
                 name: "popular",
                 stars: 9000,
+                diskUsageKb: 420,
                 pushedAt: "2026-02-01T00:00:00Z",
                 isPrivate: true,
             },
@@ -1122,6 +1125,7 @@ describe("amulets TUI", () => {
                 owner: "org",
                 name: "recent",
                 stars: 50,
+                diskUsageKb: 1_572_864,
                 pushedAt: "2026-09-01T00:00:00Z",
             },
         ];
@@ -1162,8 +1166,10 @@ describe("amulets TUI", () => {
             });
 
             await setup.renderOnce();
-            // Prompt bar shows [archived] badge for first repo.
-            expect(setup.captureCharFrame()).toContain("[archived]");
+            // Prompt bar shows remote size and [archived] badge for first repo.
+            const firstFrame = setup.captureCharFrame();
+            expect(firstFrame).toContain("· 14.2 MB");
+            expect(firstFrame).toContain("[archived]");
 
             // y on cloned repo copies local path.
             setup.mockInput.pressKey("y");
@@ -1179,10 +1185,12 @@ describe("amulets TUI", () => {
             expect(pulled).toEqual(["/tmp/amulets-ui-test/org/first"]);
             expect(setup.captureCharFrame()).toContain("Updated org/first.");
 
-            // Move to uncloned private repo: y copies GitHub URL, u warns to clone first.
+            // Move to uncloned private repo: shows KB size, y copies GitHub URL, u warns to clone first.
             setup.mockInput.pressKey("j");
             await setup.renderOnce();
-            expect(setup.captureCharFrame()).toContain("[private]");
+            const secondFrame = setup.captureCharFrame();
+            expect(secondFrame).toContain("· 420 KB");
+            expect(secondFrame).toContain("[private]");
 
             setup.mockInput.pressKey("y");
             await flushAsync();
@@ -1210,6 +1218,12 @@ describe("amulets TUI", () => {
             setup.mockInput.pressKey("s");
             await setup.renderOnce();
             expect(ui.getState().sortMode).toBe("starred");
+
+            // Move to third repo (index 2) to confirm GB formatting.
+            setup.mockInput.pressKey("j");
+            setup.mockInput.pressKey("j");
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain("· 1.5 GB");
         } finally {
             await setup.dispose();
         }

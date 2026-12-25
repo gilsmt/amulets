@@ -41,6 +41,7 @@ function makeRepo(owner: string, name: string): StarredRepo {
         description: "",
         language: "TypeScript",
         stars: 10,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,
@@ -354,6 +355,8 @@ describe("star cache", () => {
                     totalCount: 3,
                     repos: [
                         valid,
+                        { ...valid, diskUsageKb: undefined },
+                        { ...valid, diskUsageKb: -5 },
                         { ...valid, isFork: "no" },
                         { ...valid, cloneUrl: "file:///etc/passwd" },
                     ],
@@ -362,7 +365,7 @@ describe("star cache", () => {
             );
 
             const cache = loadStarCache("octocat");
-            expect(cache?.repos).toEqual([valid]);
+            expect(cache?.repos).toEqual([valid, valid]);
         } finally {
             if (prevCacheHome === undefined) {
                 delete process.env.XDG_CACHE_HOME;
@@ -450,6 +453,7 @@ describe("star cache", () => {
                 nameWithOwner: `acme/${name}`,
                 description: null,
                 stargazerCount: 1,
+                diskUsage: 2048,
                 isPrivate: false,
                 isFork: false,
                 isArchived: false,
@@ -499,6 +503,7 @@ describe("star cache", () => {
             "acme/gamma",
         ]);
         expect(streamed).toEqual(["acme/alpha", "acme/Beta", "acme/gamma"]);
+        expect(result.repos[0]?.diskUsageKb).toBe(2048);
     });
 });
 

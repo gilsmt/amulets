@@ -15,6 +15,7 @@ function makeRepo(
         description: overrides.description ?? `Description for project ${i}`,
         language: overrides.language ?? (i % 2 === 0 ? "TypeScript" : "Rust"),
         stars: overrides.stars ?? i * 10,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,

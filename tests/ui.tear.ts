@@ -38,6 +38,7 @@ function makeRepos(count: number, prefix = "repo"): StarredRepo[] {
         description: i === 2 ? "special target" : `Item ${i}`,
         language: i % 2 === 0 ? "TypeScript" : "Rust",
         stars: 100 + i,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,

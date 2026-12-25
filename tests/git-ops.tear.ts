@@ -26,6 +26,7 @@ function repo(owner: string, name: string): StarredRepo {
         description: "",
         language: "",
         stars: 0,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,

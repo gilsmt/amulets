@@ -9,6 +9,7 @@ export interface StarredRepo {
     readonly description: string;
     readonly language: string;
     readonly stars: number;
+    readonly diskUsageKb: number | null;
     readonly isPrivate: boolean;
     readonly isFork: boolean;
     readonly isArchived: boolean;
@@ -69,6 +70,7 @@ query($cursor: String) {
           nameWithOwner
           description
           stargazerCount
+          diskUsage
           isPrivate
           isFork
           isArchived
@@ -104,6 +106,7 @@ interface GraphQLStarResponse {
                         nameWithOwner: string;
                         description: string | null;
                         stargazerCount: number;
+                        diskUsage?: number | null;
                         isPrivate: boolean;
                         isFork: boolean;
                         isArchived: boolean;
@@ -136,6 +139,7 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
     const description = record.description;
     const language = record.language;
     const stars = record.stars;
+    const rawDiskUsageKb = record.diskUsageKb;
     const isPrivate = record.isPrivate;
     const isFork = record.isFork;
     const isArchived = record.isArchived;
@@ -151,6 +155,11 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
         typeof language !== "string" ||
         typeof stars !== "number" ||
         !Number.isFinite(stars) ||
+        (rawDiskUsageKb !== undefined &&
+            rawDiskUsageKb !== null &&
+            (typeof rawDiskUsageKb !== "number" ||
+                !Number.isFinite(rawDiskUsageKb) ||
+                rawDiskUsageKb < 0)) ||
         typeof isPrivate !== "boolean" ||
         typeof isFork !== "boolean" ||
         typeof isArchived !== "boolean" ||
@@ -174,6 +183,8 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
     ) {
         return null;
     }
+    const diskUsageKb =
+        typeof rawDiskUsageKb === "number" ? rawDiskUsageKb : null;
     // Copy validated fields into an owned literal so AOT preserves StarredRepo layout.
     return {
         fullName,
@@ -182,6 +193,7 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
         description,
         language,
         stars,
+        diskUsageKb,
         isPrivate,
         isFork,
         isArchived,
@@ -370,6 +382,7 @@ export function saveStarCache(
             description: repo.description,
             language: repo.language,
             stars: repo.stars,
+            diskUsageKb: repo.diskUsageKb,
             isPrivate: repo.isPrivate,
             isFork: repo.isFork,
             isArchived: repo.isArchived,
@@ -460,6 +473,12 @@ export async function fetchStarredRepos(
                     ? String(node.primaryLanguage.name)
                     : "",
                 stars: Number(node.stargazerCount),
+                diskUsageKb:
+                    typeof node.diskUsage === "number" &&
+                    Number.isFinite(node.diskUsage) &&
+                    node.diskUsage >= 0
+                        ? Number(node.diskUsage)
+                        : null,
                 isPrivate: Boolean(node.isPrivate),
                 isFork: Boolean(node.isFork),
                 isArchived: Boolean(node.isArchived),

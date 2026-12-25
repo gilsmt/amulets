@@ -39,6 +39,7 @@ function makeRepos(count: number, withEmoji = false): StarredRepo[] {
                 : `Fast ${language} CLI toolkit for repository workflow #${i}`,
             language,
             stars: (i * 37) % 50_000,
+            diskUsageKb: ((i * 97) % 50_000) + 12,
             isPrivate: false,
             isFork: i % 11 === 0,
             isArchived: i % 29 === 0,

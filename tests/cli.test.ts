@@ -17,6 +17,7 @@ function makeRepo(
         description: overrides.description ?? "",
         language: overrides.language ?? "TypeScript",
         stars: overrides.stars ?? 42,
+        diskUsageKb: overrides.diskUsageKb ?? 1024,
         isPrivate: false,
         isFork: false,
         isArchived: false,

@@ -129,6 +129,17 @@ function formatStars(count: number): string {
     return String(count);
 }
 
+function formatDiskUsage(kb: number | null): string {
+    if (kb === null || !Number.isFinite(kb) || kb < 0) return "";
+    if (kb < 1024) return `${Math.round(kb)} KB`;
+    const mb = kb / 1024;
+    if (mb < 1024) {
+        return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1)} MB`;
+    }
+    const gb = mb / 1024;
+    return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB`;
+}
+
 function mutedText(text: string, theme: ThemePalette) {
     return theme.hasSurfaceTint
         ? fg(theme.muted)(text)
@@ -413,6 +424,14 @@ export function formatPromptBar(
     const fitBadges = (budget: number): { text: string; width: number } => {
         let text = "";
         let used = 0;
+        const sizeLabel = formatDiskUsage(selected.diskUsageKb);
+        if (sizeLabel.length > 0) {
+            const tag = ` · ${sizeLabel}`;
+            if (used + tag.length <= budget) {
+                text += tag;
+                used += tag.length;
+            }
+        }
         if (selected.isArchived) {
             const tag = " [archived]";
             if (used + tag.length <= budget) {

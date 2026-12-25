@@ -23,6 +23,7 @@ function makeRepos(count: number, starBump = 0): StarredRepo[] {
             i % 3 === 0 ? `target item ${i} rev${starBump}` : `item ${i}`,
         language: i % 2 === 0 ? "TypeScript" : "Rust",
         stars: 100 + i + starBump,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,

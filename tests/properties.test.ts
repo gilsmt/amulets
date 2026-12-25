@@ -22,7 +22,12 @@ import { buildThemePalette } from "../src/ui/theme.ts";
 function makeRepo(
     owner: string,
     name: string,
-    fields: { description?: string; language?: string; stars?: number } = {},
+    fields: {
+        description?: string;
+        language?: string;
+        stars?: number;
+        diskUsageKb?: number | null;
+    } = {},
 ): StarredRepo {
     return {
         fullName: `${owner}/${name}`,
@@ -31,6 +36,7 @@ function makeRepo(
         description: fields.description ?? "",
         language: fields.language ?? "",
         stars: fields.stars ?? 0,
+        diskUsageKb: fields.diskUsageKb ?? null,
         isPrivate: false,
         isFork: false,
         isArchived: false,
@@ -270,6 +276,10 @@ propTest(
                 description: gen.stringOf(descriptionUnit, { maxLength: 8 }),
                 language: gen.constantFrom("", "C++", "Jupyter Notebook"),
                 stars: gen.int({ min: 0, max: 500_000 }),
+                diskUsageKb: gen.oneOf(
+                    gen.constant(null),
+                    gen.int({ min: 0, max: 2_000_000 }),
+                ),
             }),
             {
                 maxLength: 5,

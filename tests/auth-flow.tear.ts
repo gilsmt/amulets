@@ -39,6 +39,7 @@ function makeRepos(login: string, count: number): StarredRepo[] {
         description: `Repo ${i}`,
         language: "TypeScript",
         stars: 10 + i,
+        diskUsageKb: null,
         isPrivate: false,
         isFork: false,
         isArchived: false,

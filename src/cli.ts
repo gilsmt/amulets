@@ -947,6 +947,7 @@ export async function runCli(
                     description: repo.description,
                     language: repo.language,
                     stars: repo.stars,
+                    diskUsageKb: repo.diskUsageKb,
                     isPrivate: repo.isPrivate,
                     isFork: repo.isFork,
                     isArchived: repo.isArchived,
