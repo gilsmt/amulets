@@ -13,10 +13,12 @@ import {
     type PasteEvent,
     type TerminalColors,
 } from "@opentui/core";
+import type { AuthSession } from "../auth.ts";
+import type { Config } from "../config.ts";
 import { formatShortPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
+import type { StarredRepo } from "../github.ts";
 import { copyToClipboard } from "../platform.ts";
-import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
 import {
     MIN_LAYOUT_WIDTH,
@@ -42,7 +44,7 @@ import {
 } from "./theme.ts";
 
 interface AmuletsUIOptions {
-    config: AppConfig;
+    config: Config;
     initialSession: AuthSession | null;
     initialRepos?: StarredRepo[];
     initialQuery?: string;

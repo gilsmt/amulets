@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { runCli, type CliDeps } from "../src/cli.ts";
+import type { Config } from "../src/config.ts";
+import type { StarredRepo } from "../src/github.ts";
 import type { HistoryEntry } from "../src/history.ts";
-import type { AppConfig, StarredRepo } from "../src/types.ts";
 
 function makeRepo(
     owner: string,
@@ -29,7 +30,7 @@ function makeRepo(
 function createMockCli(overrides: Partial<CliDeps> = {}) {
     let stdout = "";
     let stderr = "";
-    let savedConfig: AppConfig | null = null;
+    let savedConfig: Config | null = null;
     let launchedTui = false;
     const history: HistoryEntry[] = [];
     const savedTokens: string[] = [];
@@ -69,13 +70,13 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
             repos,
         }),
         saveStarCache: () => {},
-        fetchAllStarredRepos: async () => ({
+        fetchStarredRepos: async () => ({
             repos,
             totalCount: repos.length,
         }),
         findLocalRepoPath: (_dir, repo) =>
             local.get(`${repo.owner}/${repo.name}`.toLowerCase()) ?? null,
-        scanLocalRepos: (_dir, list) => {
+        findLocalRepos: (_dir, list) => {
             const out = new Map<string, string>();
             for (const r of list) {
                 const p = local.get(r.fullName.toLowerCase());
@@ -274,7 +275,7 @@ describe("CLI for agents", () => {
                 totalCount: 1,
                 repos: [makeRepo("acme", "zig-cli")],
             }),
-            fetchAllStarredRepos: async () => {
+            fetchStarredRepos: async () => {
                 fetched++;
                 return {
                     repos: [makeRepo("acme", "zig-cli")],

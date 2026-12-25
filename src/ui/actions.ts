@@ -1,15 +1,15 @@
 import {
     authenticateAndSaveToken,
-    clearCachedSession,
+    clearSessionCache,
     deleteKeychainToken,
     fetchViewerLogin,
     pollDeviceToken,
     readGhToken,
     requestDeviceCode,
     resolveClientId,
+    type AuthSession,
 } from "../auth.ts";
-import { loadStarCache, saveStarCache } from "../cache.ts";
-import { saveConfig } from "../config.ts";
+import { saveConfig, type Config } from "../config.ts";
 import { expandPath, formatShortPath } from "../fs.ts";
 import {
     cloneRepo,
@@ -18,9 +18,16 @@ import {
     findLocalRepoPath,
     matchLocalRepos,
     pullLocalRepo,
-    safeRepoTargetPath,
+    tryGetRepoTargetPath,
 } from "../git.ts";
-import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
+import {
+    fetchStarredRepos,
+    getGitHubRepoUrl,
+    isUnauthorizedError,
+    loadStarCache,
+    saveStarCache,
+    type StarredRepo,
+} from "../github.ts";
 import { recordHistory, type HistoryAction } from "../history.ts";
 import {
     copyToClipboard,
@@ -30,7 +37,6 @@ import {
     type EditorCommand,
     type TerminalHooks,
 } from "../platform.ts";
-import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import {
     clampSelection,
     getSelectedRepo,
@@ -41,7 +47,7 @@ import {
 } from "./state.ts";
 
 export interface AmuletsDeps {
-    fetchStars: typeof fetchAllStarredRepos;
+    fetchStars: typeof fetchStarredRepos;
     cloneRepo: typeof cloneRepo;
     pullLocalRepo: typeof pullLocalRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
@@ -65,7 +71,7 @@ export interface AmuletsDeps {
 }
 
 export const defaultDeps: AmuletsDeps = {
-    fetchStars: fetchAllStarredRepos,
+    fetchStars: fetchStarredRepos,
     cloneRepo,
     pullLocalRepo,
     deleteLocalRepo,
@@ -196,7 +202,7 @@ export function createUIActions(ctx: ActionsContext) {
         );
     }
 
-    function updateConfig(nextConfig: AppConfig, okMessage: string): boolean {
+    function updateConfig(nextConfig: Config, okMessage: string): boolean {
         try {
             deps.saveConfig(nextConfig);
             const dirChanged = nextConfig.cloneDir !== state.config.cloneDir;
@@ -357,9 +363,9 @@ export function createUIActions(ctx: ActionsContext) {
                 state.sync = null;
             }
             const msg = errorMessage(err);
-            const isAuthError = msg.includes("(401)");
+            const isAuthError = isUnauthorizedError(err);
             if (isAuthError) {
-                clearCachedSession();
+                clearSessionCache();
             }
             if (!hadReposAtStart || isAuthError) {
                 setStatus(`Sync failed: ${msg}`, "error");
@@ -409,7 +415,7 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
-        const targetPath = safeRepoTargetPath(cloneDirSnapshot, repo);
+        const targetPath = tryGetRepoTargetPath(cloneDirSnapshot, repo);
         if (!targetPath) {
             setStatus(
                 `Refusing unsafe repository path: ${repo.fullName}`,
@@ -671,7 +677,7 @@ export function createUIActions(ctx: ActionsContext) {
         if (!repo) return;
         let url: string;
         try {
-            url = getRepoWebUrl(repo);
+            url = getGitHubRepoUrl(repo);
         } catch (err) {
             setStatus(errorMessage(err), "error");
             return;
@@ -707,7 +713,7 @@ export function createUIActions(ctx: ActionsContext) {
             display = formatShortPath(localPath);
         } else {
             try {
-                target = getRepoWebUrl(repo);
+                target = getGitHubRepoUrl(repo);
                 display = target;
             } catch (err) {
                 setStatus(errorMessage(err), "error");

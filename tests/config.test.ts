@@ -12,22 +12,26 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { CACHE_TTL_MS, isCacheFresh, loadStarCache } from "../src/cache.ts";
-import { getCachePath } from "../src/config.ts";
 import { assertContainedPath, expandPath, getCacheDir } from "../src/fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
     discoverLocalRepos,
     findLocalRepoPath,
+    findLocalRepos,
     getRepoTargetPath,
-    isSafeGitUrl,
-    parseGitHubSlugFromRemoteUrl,
     pullLocalRepo,
-    scanLocalRepos,
 } from "../src/git.ts";
-import { fetchAllStarredRepos } from "../src/github.ts";
-import type { StarredRepo } from "../src/types.ts";
+import {
+    STAR_CACHE_TTL_MS,
+    fetchStarredRepos,
+    getStarCachePath,
+    isSafeGitUrl,
+    isStarCacheFresh,
+    loadStarCache,
+    parseGitHubRepoSlug,
+    type StarredRepo,
+} from "../src/github.ts";
 
 function makeRepo(owner: string, name: string): StarredRepo {
     return {
@@ -90,25 +94,21 @@ describe("config & path safety", () => {
 describe("local repo discovery & safe git operations", () => {
     test("parses GitHub HTTPS, SSH, and git:// remote URLs", () => {
         expect(
-            parseGitHubSlugFromRemoteUrl(
-                "https://github.com/trycompai/comp.git",
-            ),
+            parseGitHubRepoSlug("https://github.com/trycompai/comp.git"),
         ).toBe("trycompai/comp");
         expect(
-            parseGitHubSlugFromRemoteUrl(
-                "https://user@github.com/TryCompAI/Comp/",
-            ),
+            parseGitHubRepoSlug("https://user@github.com/TryCompAI/Comp/"),
         ).toBe("trycompai/comp");
+        expect(parseGitHubRepoSlug("git@github.com:trycompai/comp.git")).toBe(
+            "trycompai/comp",
+        );
         expect(
-            parseGitHubSlugFromRemoteUrl("git@github.com:trycompai/comp.git"),
-        ).toBe("trycompai/comp");
-        expect(
-            parseGitHubSlugFromRemoteUrl(
+            parseGitHubRepoSlug(
                 "ssh://git@github.com:22/trailofbits/skills.git",
             ),
         ).toBe("trailofbits/skills");
         expect(
-            parseGitHubSlugFromRemoteUrl("https://gitlab.com/trycompai/comp"),
+            parseGitHubRepoSlug("https://gitlab.com/trycompai/comp"),
         ).toBeNull();
     });
 
@@ -135,7 +135,7 @@ describe("local repo discovery & safe git operations", () => {
                 makeRepo("other", "missing"),
             ];
 
-            const found = scanLocalRepos(base, repos);
+            const found = findLocalRepos(base, repos);
             expect(found.get("trycompai/comp")?.endsWith("/comp")).toBe(true);
             expect(
                 found
@@ -179,7 +179,7 @@ describe("local repo discovery & safe git operations", () => {
         }
     });
 
-    test("deleteLocalRepo removes flat git repo discovered via scanLocalRepos even through symlinked cloneDir", async () => {
+    test("deleteLocalRepo removes flat git repo discovered via findLocalRepos even through symlinked cloneDir", async () => {
         const realParent = mkdtempSync(join(tmpdir(), "amulets-flat-del-"));
         const linkBase = join(realParent, "link-dir");
         const realBase = join(realParent, "real-dir");
@@ -192,7 +192,7 @@ describe("local repo discovery & safe git operations", () => {
                 "https://github.com/trycompai/comp.git",
             );
 
-            const discovered = scanLocalRepos(linkBase, [
+            const discovered = findLocalRepos(linkBase, [
                 makeRepo("trycompai", "comp"),
             ]);
             const target = discovered.get("trycompai/comp");
@@ -294,11 +294,11 @@ describe("local repo discovery & safe git operations", () => {
 });
 
 describe("star cache", () => {
-    test("isCacheFresh enforces 1-hour TTL", () => {
+    test("isStarCacheFresh enforces 1-hour TTL", () => {
         const now = Date.parse("2026-12-19T18:00:00Z");
-        expect(isCacheFresh(null, CACHE_TTL_MS, now)).toBe(false);
+        expect(isStarCacheFresh(null, STAR_CACHE_TTL_MS, now)).toBe(false);
         expect(
-            isCacheFresh(
+            isStarCacheFresh(
                 {
                     version: 1,
                     login: "octocat",
@@ -306,12 +306,12 @@ describe("star cache", () => {
                     totalCount: 10,
                     repos: [],
                 },
-                CACHE_TTL_MS,
+                STAR_CACHE_TTL_MS,
                 now,
             ),
         ).toBe(true);
         expect(
-            isCacheFresh(
+            isStarCacheFresh(
                 {
                     version: 1,
                     login: "octocat",
@@ -319,12 +319,12 @@ describe("star cache", () => {
                     totalCount: 10,
                     repos: [],
                 },
-                CACHE_TTL_MS,
+                STAR_CACHE_TTL_MS,
                 now,
             ),
         ).toBe(false);
         expect(
-            isCacheFresh(
+            isStarCacheFresh(
                 {
                     version: 1,
                     login: "octocat",
@@ -332,7 +332,7 @@ describe("star cache", () => {
                     totalCount: 10,
                     repos: [],
                 },
-                CACHE_TTL_MS,
+                STAR_CACHE_TTL_MS,
                 now,
             ),
         ).toBe(false);
@@ -346,7 +346,7 @@ describe("star cache", () => {
             const valid = makeRepo("acme", "widget");
             mkdirSync(getCacheDir(), { recursive: true });
             writeFileSync(
-                getCachePath("octocat"),
+                getStarCachePath("octocat"),
                 JSON.stringify({
                     version: 1,
                     login: "octocat",
@@ -441,7 +441,7 @@ describe("star cache", () => {
         }
     });
 
-    test("fetchAllStarredRepos deduplicates repos shifted across pages", async () => {
+    test("fetchStarredRepos deduplicates repos shifted across pages", async () => {
         let call = 0;
         const makeNode = (name: string) => ({
             starredAt: "2026-01-01T00:00:00Z",
@@ -486,7 +486,7 @@ describe("star cache", () => {
         };
 
         const streamed: string[] = [];
-        const result = await fetchAllStarredRepos({
+        const result = await fetchStarredRepos({
             token: "test-token",
             fetch: mockFetch,
             onPage(pageRepos) {
@@ -591,7 +591,7 @@ describe("data access security regressions", () => {
             const valid = makeRepo("acme", "widget");
             mkdirSync(getCacheDir(), { recursive: true });
             writeFileSync(
-                getCachePath("octocat"),
+                getStarCachePath("octocat"),
                 JSON.stringify({
                     version: 1,
                     login: "octocat",
@@ -629,7 +629,7 @@ describe("data access security regressions", () => {
         }
     });
 
-    test("fetchAllStarredRepos drops entries whose URLs do not match GitHub nameWithOwner", async () => {
+    test("fetchStarredRepos drops entries whose URLs do not match GitHub nameWithOwner", async () => {
         const mockFetch = async () =>
             new Response(
                 JSON.stringify({
@@ -676,6 +676,23 @@ describe("data access security regressions", () => {
                                             primaryLanguage: null,
                                         },
                                     },
+                                    {
+                                        starredAt: "2026-01-01T00:00:00Z",
+                                        node: {
+                                            name: "traversal",
+                                            nameWithOwner: "acme/traversal",
+                                            description: null,
+                                            stargazerCount: 1,
+                                            isPrivate: false,
+                                            isFork: false,
+                                            isArchived: false,
+                                            pushedAt: null,
+                                            url: "https://github.com/acme/traversal",
+                                            sshUrl: "git@github.com:acme/traversal.git",
+                                            owner: { login: ".." },
+                                            primaryLanguage: null,
+                                        },
+                                    },
                                 ],
                             },
                         },
@@ -687,7 +704,7 @@ describe("data access security regressions", () => {
                 },
             );
 
-        const result = await fetchAllStarredRepos({
+        const result = await fetchStarredRepos({
             token: "test-token",
             fetch: mockFetch,
         });
@@ -702,7 +719,7 @@ describe("data access security regressions", () => {
             const valid = makeRepo("acme", "widget");
             mkdirSync(getCacheDir(), { recursive: true });
             writeFileSync(
-                getCachePath("octocat"),
+                getStarCachePath("octocat"),
                 JSON.stringify({
                     version: 1,
                     login: "octocat",

@@ -1,10 +1,7 @@
+import type { AuthSession, DeviceCode } from "../auth.ts";
+import type { Config } from "../config.ts";
 import { filterRepos, type SortMode } from "../filter.ts";
-import type {
-    AppConfig,
-    AuthSession,
-    DeviceCode,
-    StarredRepo,
-} from "../types.ts";
+import type { StarredRepo } from "../github.ts";
 
 export type StatusTone = "normal" | "ok" | "warn" | "error";
 
@@ -33,7 +30,7 @@ export type UIMode =
     | { kind: "auth-device"; device: DeviceCode };
 
 export interface UIState {
-    config: AppConfig;
+    config: Config;
     session: AuthSession | null;
     repos: StarredRepo[];
     localRepos: Map<string, string>;
@@ -64,7 +61,7 @@ interface UISnapshot {
 }
 
 export function createUIState(
-    config: AppConfig,
+    config: Config,
     session: AuthSession | null,
     repos: StarredRepo[],
     localRepos: Map<string, string>,

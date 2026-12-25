@@ -6,7 +6,7 @@ import {
     test,
     type Choice,
 } from "@anomaly/tear/mbt";
-import { fetchAllStarredRepos } from "../src/github.ts";
+import { fetchStarredRepos } from "../src/github.ts";
 
 interface MockPage {
     totalCount: number;
@@ -159,7 +159,7 @@ const paginationHost = host<PaginationApp, Act, null, Snap>({
         };
 
         try {
-            const res = await fetchAllStarredRepos({
+            const res = await fetchStarredRepos({
                 token: "test-tok",
                 fetch: mockFetch,
             });
@@ -237,7 +237,7 @@ export default test<Act, Record<string, never>, { gh: typeof paginationHost }>({
             assert(
                 s.lastResult.error !== "infinite-pagination-guard",
                 "no-infinite-cursor-loop",
-                `fetchAllStarredRepos looped ${s.requestsMade} times on repeated endCursor`,
+                `fetchStarredRepos looped ${s.requestsMade} times on repeated endCursor`,
             );
             expect(
                 s.requestsMade <= MAX_SAFE_REQUESTS,

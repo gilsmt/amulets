@@ -11,7 +11,8 @@ import {
     ManualClock,
     type TestRendererSetup,
 } from "@opentui/core/testing";
-import type { DeviceCode, StarredRepo } from "../src/types.ts";
+import type { DeviceCode } from "../src/auth.ts";
+import type { StarredRepo } from "../src/github.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
 
 interface Deferred<T> {

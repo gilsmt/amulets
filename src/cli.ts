@@ -2,28 +2,35 @@ import { parseArgs } from "node:util";
 import { version as VERSION } from "../package.json" with { type: "json" };
 import {
     authenticateAndSaveToken,
-    clearCachedSession,
+    clearSessionCache,
     deleteKeychainToken,
     pollDeviceToken,
     requestDeviceCode,
     resolveAuthSession,
     resolveClientId,
+    type AuthSession,
 } from "./auth.ts";
-import { isCacheFresh, loadStarCache, saveStarCache } from "./cache.ts";
-import { loadConfig, saveConfig } from "./config.ts";
+import { loadConfig, saveConfig, type Config } from "./config.ts";
 import { filterRepos } from "./filter.ts";
 import { expandPath, formatShortPath } from "./fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
     findLocalRepoPath,
-    hasControlOrWhitespace,
-    safeRepoTargetPath,
-    scanLocalRepos,
+    findLocalRepos,
+    tryGetRepoTargetPath,
 } from "./git.ts";
-import { fetchAllStarredRepos, isValidGitHubRepo } from "./github.ts";
+import {
+    fetchStarredRepos,
+    hasControlOrWhitespace,
+    isStarCacheFresh,
+    isUnauthorizedError,
+    isValidGitHubRepo,
+    loadStarCache,
+    saveStarCache,
+    type StarredRepo,
+} from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
-import type { AppConfig, AuthSession, StarredRepo } from "./types.ts";
 
 const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
@@ -138,7 +145,7 @@ Examples:
 `;
 
 export interface TuiLaunchOptions {
-    config: AppConfig;
+    config: Config;
     initialSession: AuthSession | null;
     initialRepos: StarredRepo[];
     initialQuery?: string;
@@ -152,9 +159,9 @@ export interface CliDeps {
     resolveAuthSession: typeof resolveAuthSession;
     loadStarCache: typeof loadStarCache;
     saveStarCache: typeof saveStarCache;
-    fetchAllStarredRepos: typeof fetchAllStarredRepos;
+    fetchStarredRepos: typeof fetchStarredRepos;
     findLocalRepoPath: typeof findLocalRepoPath;
-    scanLocalRepos: typeof scanLocalRepos;
+    findLocalRepos: typeof findLocalRepos;
     cloneRepo: typeof cloneRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
     loadHistory: typeof loadHistory;
@@ -179,9 +186,9 @@ class DefaultCliDeps implements CliDeps {
     resolveAuthSession = resolveAuthSession;
     loadStarCache = loadStarCache;
     saveStarCache = saveStarCache;
-    fetchAllStarredRepos = fetchAllStarredRepos;
+    fetchStarredRepos = fetchStarredRepos;
     findLocalRepoPath = findLocalRepoPath;
-    scanLocalRepos = scanLocalRepos;
+    findLocalRepos = findLocalRepos;
     cloneRepo = cloneRepo;
     deleteLocalRepo = deleteLocalRepo;
     loadHistory = loadHistory;
@@ -361,14 +368,14 @@ async function fetchAndCacheStarredRepos(
     session: AuthSession,
 ): Promise<StarredRepo[]> {
     try {
-        const result = await deps.fetchAllStarredRepos({
+        const result = await deps.fetchStarredRepos({
             token: session.token,
         });
         deps.saveStarCache(session.login, result.repos, result.totalCount);
         return result.repos;
     } catch (err) {
-        if (err instanceof Error && err.message.includes("(401)")) {
-            clearCachedSession();
+        if (isUnauthorizedError(err)) {
+            clearSessionCache();
         }
         throw err;
     }
@@ -384,7 +391,7 @@ async function resolveStarredRepo(
     const target = slug.toLowerCase();
     const cached = refresh ? null : deps.loadStarCache(session.login);
     const fromCache =
-        cached && isCacheFresh(cached)
+        cached && isStarCacheFresh(cached)
             ? cached.repos.find((r) => r.fullName.toLowerCase() === target)
             : undefined;
     if (fromCache) return fromCache;
@@ -433,7 +440,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
         "amulets clone trycompai/comp --dir ~/code",
     );
     const baseConfig = deps.loadConfig();
-    const config: AppConfig = {
+    const config: Config = {
         cloneDir: dirOverride ?? baseConfig.cloneDir,
         protocol: values.ssh
             ? "ssh"
@@ -461,7 +468,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     if (dryRun) {
-        const plannedPath = safeRepoTargetPath(config.cloneDir, slug);
+        const plannedPath = tryGetRepoTargetPath(config.cloneDir, slug);
         if (!plannedPath) {
             throw new Error(
                 `Refusing unsafe repository path: ${slug.fullName}`,
@@ -908,13 +915,13 @@ export async function runCli(
             ? null
             : deps.loadStarCache(authSession.login);
         const repos =
-            cached && isCacheFresh(cached)
+            cached && isStarCacheFresh(cached)
                 ? cached.repos
                 : await fetchAndCacheStarredRepos(deps, authSession);
 
         const localMap =
             values.json || values.local
-                ? deps.scanLocalRepos(config.cloneDir, repos)
+                ? deps.findLocalRepos(config.cloneDir, repos)
                 : new Map<string, string>();
         let filtered: StarredRepo[];
         if (values.filter !== undefined) {

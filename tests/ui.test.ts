@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createTestRenderer, ManualClock } from "@opentui/core/testing";
-import type { StarredRepo } from "../src/types.ts";
+import type { StarredRepo } from "../src/github.ts";
 import { mountAmuletsUI } from "../src/ui/index.ts";
 
 const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));

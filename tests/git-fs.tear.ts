@@ -19,10 +19,10 @@ import { join } from "node:path";
 import {
     deleteLocalRepo,
     findLocalRepoPath,
+    findLocalRepos,
     getRepoTargetPath,
-    scanLocalRepos,
 } from "../src/git.ts";
-import type { StarredRepo } from "../src/types.ts";
+import type { StarredRepo } from "../src/github.ts";
 
 const REPOS: readonly StarredRepo[] = [
     {
@@ -181,7 +181,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
         }
     },
     observe(app): Snap {
-        const cloned = [...scanLocalRepos(app.base, REPOS).keys()].sort();
+        const cloned = [...findLocalRepos(app.base, REPOS).keys()].sort();
         const plainDirsIntact: number[] = [];
         for (let i = 0; i < REPOS.length; i++) {
             const r = REPOS[i]!;
@@ -203,7 +203,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
 });
 
 export default test<Act, State, { fs: typeof fsHost }>({
-    id: "amulets-github-fs",
+    id: "amulets-git-fs",
     maxSteps: 14,
     hosts: { fs: fsHost },
     state: () => ({ plainDirs: [] }),

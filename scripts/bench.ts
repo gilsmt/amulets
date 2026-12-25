@@ -2,9 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bench, do_not_optimize, run, summary } from "mitata";
-import { loadStarCache, saveStarCache } from "../src/cache.ts";
 import { filterRepos } from "../src/filter.ts";
-import type { StarredRepo } from "../src/types.ts";
+import {
+    loadStarCache,
+    saveStarCache,
+    type StarredRepo,
+} from "../src/github.ts";
 import { formatRow } from "../src/ui/format.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 

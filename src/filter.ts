@@ -1,4 +1,4 @@
-import type { StarredRepo } from "./types.ts";
+import type { StarredRepo } from "./github.ts";
 
 export type SortMode = "starred" | "stars" | "pushed";
 

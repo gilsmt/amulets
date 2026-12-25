@@ -19,9 +19,9 @@ import { join, relative } from "node:path";
 import {
     deleteLocalRepo,
     findLocalRepoPath,
-    scanLocalRepos,
+    findLocalRepos,
 } from "../src/git.ts";
-import type { StarredRepo } from "../src/types.ts";
+import type { StarredRepo } from "../src/github.ts";
 
 const REPOS: readonly StarredRepo[] = [
     {
@@ -176,7 +176,7 @@ const gitFsHost = host<GitFsApp, Act, Reply, Snap>({
                 }
                 case "deleteDiscovered": {
                     const r = REPOS[a.idx]!;
-                    const target = scanLocalRepos(app.linkBase, REPOS).get(
+                    const target = findLocalRepos(app.linkBase, REPOS).get(
                         r.fullName,
                     );
                     if (!target) {
@@ -202,7 +202,7 @@ const gitFsHost = host<GitFsApp, Act, Reply, Snap>({
         }
     },
     observe(app): Snap {
-        const scannedMap = scanLocalRepos(app.linkBase, REPOS);
+        const scannedMap = findLocalRepos(app.linkBase, REPOS);
         const scanned: Record<string, string> = {};
         const found: Record<string, string | null> = {};
         const bogusDocsAlive: number[] = [];

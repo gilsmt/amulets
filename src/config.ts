@@ -1,24 +1,21 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { expandPath, getCacheDir, getXdgDir, writeTextAtomic } from "./fs.ts";
-import type { AppConfig } from "./types.ts";
+import { expandPath, getXdgDir, writeTextAtomic } from "./fs.ts";
+
+export interface Config {
+    cloneDir: string;
+    protocol: "https" | "ssh";
+    shallow: boolean;
+    clientId?: string;
+}
 
 function getConfigPath(): string {
     return join(getXdgDir("XDG_CONFIG_HOME", ".config"), "config.json");
 }
 
-export function getCachePath(login: string): string {
-    const safeLogin = login.replace(/[^a-zA-Z0-9._-]/g, "_");
-    return join(getCacheDir(), `stars-${safeLogin}.json`);
-}
-
-export function getSessionCachePath(): string {
-    return join(getCacheDir(), "session.json");
-}
-
-export function loadConfig(): AppConfig {
-    const fallback: AppConfig = {
+export function loadConfig(): Config {
+    const fallback: Config = {
         cloneDir: resolve(join(homedir(), "Downloads")),
         protocol: "https",
         shallow: false,
@@ -50,7 +47,7 @@ export function loadConfig(): AppConfig {
     }
 }
 
-export function saveConfig(config: AppConfig): void {
+export function saveConfig(config: Config): void {
     const serialized = `${JSON.stringify(
         {
             cloneDir: expandPath(config.cloneDir),

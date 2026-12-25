@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { filterRepos } from "../src/filter.ts";
-import type { StarredRepo } from "../src/types.ts";
+import type { StarredRepo } from "../src/github.ts";
 
 function makeRepo(
     i: number,

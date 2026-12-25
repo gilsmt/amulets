@@ -3,12 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-    clearCachedSession,
+    clearSessionCache,
     readEnvToken,
     readGhToken,
     resolveAuthSession,
 } from "../src/auth.ts";
-import { fetchAllStarredRepos } from "../src/github.ts";
+import { createCliDeps, runCli } from "../src/cli.ts";
+import {
+    fetchStarredRepos,
+    GitHubApiError,
+    isUnauthorizedError,
+} from "../src/github.ts";
 
 describe("readEnvToken", () => {
     test("falls back to GH_TOKEN when GITHUB_TOKEN is blank", () => {
@@ -105,7 +110,7 @@ describe("resolveAuthSession", () => {
         expect(verifyCalls).toBe(2);
 
         // Clearing cached session forces re-verification.
-        clearCachedSession();
+        clearSessionCache();
         const fourth = await resolveAuthSession({
             readEnvToken: () => "ghp_different_token_2",
             readKeychainToken: async () => null,
@@ -119,10 +124,10 @@ describe("resolveAuthSession", () => {
         expect(verifyCalls).toBe(3);
     });
 
-    test("fetchAllStarredRepos 401 error matches session-invalidation check", async () => {
-        let caughtMessage = "";
+    test("fetchStarredRepos 401 error matches session-invalidation check", async () => {
+        let caught: unknown = null;
         try {
-            await fetchAllStarredRepos({
+            await fetchStarredRepos({
                 token: "ghp_revoked",
                 fetch: async () =>
                     new Response("Bad credentials", {
@@ -131,9 +136,78 @@ describe("resolveAuthSession", () => {
                     }),
             });
         } catch (err) {
-            caughtMessage = err instanceof Error ? err.message : String(err);
+            caught = err;
         }
-        expect(caughtMessage).toContain("(401)");
+        expect(caught).toBeInstanceOf(GitHubApiError);
+        expect(isUnauthorizedError(caught)).toBe(true);
+        expect(caught instanceof Error ? caught.message : "").toContain(
+            "(401)",
+        );
+
+        expect(
+            isUnauthorizedError(new GitHubApiError(403, "Forbidden (401)")),
+        ).toBe(false);
+        expect(isUnauthorizedError(new Error("GitHub API error (401)"))).toBe(
+            true,
+        );
+        expect(isUnauthorizedError(new Error("Network timeout"))).toBe(false);
+        expect(isUnauthorizedError("(401)")).toBe(false);
+    });
+
+    test("CLI refresh clears cached session.json on GitHubApiError 401", async () => {
+        tempDir = mkdtempSync(join(tmpdir(), "amulets-auth-401-"));
+        process.env.XDG_CACHE_HOME = tempDir;
+
+        let verifyCalls = 0;
+        const first = await resolveAuthSession({
+            readEnvToken: () => "ghp_revoked_token",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                verifyCalls++;
+                return "octocat";
+            },
+        });
+        expect(first?.login).toBe("octocat");
+        expect(verifyCalls).toBe(1);
+
+        const deps = Object.assign(
+            createCliDeps(async () => {}),
+            {
+                loadConfig: () => ({
+                    cloneDir: tempDir!,
+                    protocol: "https" as const,
+                    shallow: false,
+                }),
+                resolveAuthSession: async () => first,
+                loadStarCache: () => null,
+                fetchStarredRepos: async () => {
+                    throw new GitHubApiError(
+                        401,
+                        "GitHub API error (401): Unauthorized",
+                    );
+                },
+                writeStdout: () => {},
+                writeStderr: () => {},
+            },
+        );
+
+        await expect(runCli(["--print", "--refresh"], deps)).rejects.toThrow(
+            /401/,
+        );
+
+        // Because 401 cleared session.json, the next resolveAuthSession must re-verify.
+        const second = await resolveAuthSession({
+            readEnvToken: () => "ghp_revoked_token",
+            readKeychainToken: async () => null,
+            readGhToken: async () => null,
+            fetchViewerLogin: async () => {
+                verifyCalls++;
+                return "octocat";
+            },
+        });
+        expect(second?.login).toBe("octocat");
+        expect(verifyCalls).toBe(2);
     });
 
     test("readGhToken returns null within timeout even when a descendant keeps stdout open", async () => {

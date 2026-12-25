@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect } from "bun:test";
-import { loadStarCache, saveStarCache } from "../src/cache.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -7,14 +6,16 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import type { StyledText } from "@opentui/core";
 import { filterRepos } from "../src/filter.ts";
+import { getRepoTargetPath } from "../src/git.ts";
 import {
-    getRepoTargetPath,
     isSafeGitUrl,
-    parseGitHubSlugFromRemoteUrl,
-} from "../src/git.ts";
+    loadStarCache,
+    parseGitHubRepoSlug,
+    saveStarCache,
+    type StarredRepo,
+} from "../src/github.ts";
 import { loadHistory, recordHistory } from "../src/history.ts";
 import { parseEditorCommand } from "../src/platform.ts";
-import type { StarredRepo } from "../src/types.ts";
 import { formatRow } from "../src/ui/format.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
@@ -175,7 +176,7 @@ propTest(
         ),
         (owner, name, template) => {
             const url = template.replace("{o}", owner).replace("{n}", name);
-            expect(parseGitHubSlugFromRemoteUrl(url), "slug").toBe(
+            expect(parseGitHubRepoSlug(url), "slug").toBe(
                 `${owner}/${name}`.toLowerCase(),
             );
         },
@@ -189,8 +190,8 @@ propTest(
         const slug = `${owner}/${name}`.toLowerCase();
         expect(isSafeGitUrl(repo.cloneUrl), "clone-safe").toBe(true);
         expect(isSafeGitUrl(repo.sshUrl), "ssh-safe").toBe(true);
-        expect(parseGitHubSlugFromRemoteUrl(repo.cloneUrl), "clone").toBe(slug);
-        expect(parseGitHubSlugFromRemoteUrl(repo.sshUrl), "ssh").toBe(slug);
+        expect(parseGitHubRepoSlug(repo.cloneUrl), "clone").toBe(slug);
+        expect(parseGitHubRepoSlug(repo.sshUrl), "ssh").toBe(slug);
     }),
 );
 

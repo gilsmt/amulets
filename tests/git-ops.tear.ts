@@ -12,11 +12,11 @@ import { join } from "node:path";
 import {
     cloneRepo,
     deleteLocalRepo,
+    findLocalRepos,
     getRepoTargetPath,
     pullLocalRepo,
-    scanLocalRepos,
 } from "../src/git.ts";
-import type { StarredRepo } from "../src/types.ts";
+import type { StarredRepo } from "../src/github.ts";
 
 function repo(owner: string, name: string): StarredRepo {
     return {
@@ -242,7 +242,7 @@ const gitHost = host<GitApp, Act, Reply, Snap>({
             if (existsSync(gitDir)) findLocks(gitDir, lockFiles);
         }
         return {
-            local: [...scanLocalRepos(app.base, REPOS).keys()].sort(),
+            local: [...findLocalRepos(app.base, REPOS).keys()].sort(),
             stagingLeftovers,
             emptyOwnerDirs,
             lockFiles: lockFiles.map((p) => p.slice(app.base.length)),

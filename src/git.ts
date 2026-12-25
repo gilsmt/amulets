@@ -14,15 +14,14 @@ import {
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import type { Config } from "./config.ts";
 import { assertContainedPath, expandPath } from "./fs.ts";
-import type { AppConfig, StarredRepo } from "./types.ts";
+import {
+    isSafeGitUrl,
+    parseGitHubRepoSlug,
+    type StarredRepo,
+} from "./github.ts";
 
-const GITHUB_HTTPS_RE =
-    /^(?:https?|git):\/\/(?:[^/@\s]+@)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
-const GITHUB_SSH_SCP_RE =
-    /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
-const GITHUB_SSH_URL_RE =
-    /^ssh:\/\/(?:[^/@\s]+@)?github\.com(?::\d+)?\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 const REMOTE_SECTION_RE = /^\[\s*remote\s+"([^"]+)"\s*\]$/i;
 const ANY_SECTION_RE = /^\[/;
 const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
@@ -32,96 +31,6 @@ const GIT_ERROR_LINE_RE = /^(?:fatal|error):/i;
 const LINE_BREAK_RE = /\r?\n/;
 const GITDIR_LINE_RE = /^gitdir:\s*(.+)$/i;
 const PROGRESS_BREAK_RE = /[\r\n]+/;
-
-export function hasControlOrWhitespace(str: string): boolean {
-    for (let i = 0; i < str.length; i++) {
-        const code = str.charCodeAt(i);
-        if (code <= 0x20 || code === 0x7f) return true;
-    }
-    return false;
-}
-
-export function isSafeGitUrl(url: string): boolean {
-    if (url.length === 0 || hasControlOrWhitespace(url)) return false;
-    if (url.startsWith("https://")) {
-        try {
-            const parsed = new URL(url);
-            return (
-                parsed.protocol === "https:" &&
-                parsed.hostname.length > 0 &&
-                parsed.username.length === 0 &&
-                parsed.password.length === 0
-            );
-        } catch {
-            return false;
-        }
-    }
-    if (url.startsWith("git@")) {
-        return !url.startsWith("git@-") && url.includes(":");
-    }
-    if (url.startsWith("ssh://")) {
-        if (url.startsWith("ssh://-")) return false;
-        try {
-            const parsed = new URL(url);
-            return (
-                parsed.protocol === "ssh:" &&
-                parsed.hostname.length > 0 &&
-                parsed.password.length === 0
-            );
-        } catch {
-            return false;
-        }
-    }
-    return false;
-}
-
-export function getRepoTargetPath(
-    cloneDir: string,
-    owner: string,
-    name: string,
-): string {
-    if (
-        !owner ||
-        !name ||
-        owner.includes("/") ||
-        owner.includes("\\") ||
-        name.includes("/") ||
-        name.includes("\\")
-    ) {
-        throw new Error(`Invalid repository path segment: ${owner}/${name}`);
-    }
-    if (owner === "." || owner === ".." || name === "." || name === "..") {
-        throw new Error(`Unsafe repository path segment: ${owner}/${name}`);
-    }
-    const base = expandPath(cloneDir);
-    const target = resolve(base, owner, name);
-    assertContainedPath(base, target);
-    return target;
-}
-
-export function safeRepoTargetPath(
-    cloneDir: string,
-    repo: Pick<StarredRepo, "owner" | "name">,
-): string | null {
-    try {
-        return getRepoTargetPath(cloneDir, repo.owner, repo.name);
-    } catch {
-        return null;
-    }
-}
-
-export function parseGitHubSlugFromRemoteUrl(rawUrl: string): string | null {
-    const url = rawUrl.trim();
-    const match =
-        GITHUB_HTTPS_RE.exec(url) ??
-        GITHUB_SSH_SCP_RE.exec(url) ??
-        GITHUB_SSH_URL_RE.exec(url);
-    if (!match) return null;
-    const owner = match[1];
-    const name = match[2];
-    if (!owner || !name) return null;
-    return `${owner}/${name}`.toLowerCase();
-}
 
 function pathExistsNoFollow(targetPath: string): boolean {
     try {
@@ -137,6 +46,16 @@ function pathExistsNoFollow(targetPath: string): boolean {
             return false;
         }
         return true;
+    }
+}
+
+function isContainedRealDir(realBase: string, dirPath: string): string | null {
+    try {
+        const real = realpathSync(dirPath);
+        assertContainedPath(realBase, real);
+        return real;
+    } catch {
+        return null;
     }
 }
 
@@ -237,7 +156,7 @@ function readGitHubRemoteSlug(
         const urlMatch = URL_LINE_RE.exec(line);
         if (!urlMatch?.[1]) continue;
 
-        const slug = parseGitHubSlugFromRemoteUrl(urlMatch[1]);
+        const slug = parseGitHubRepoSlug(urlMatch[1]);
         if (!slug) continue;
 
         if (currentRemote === "origin") {
@@ -252,11 +171,221 @@ function readGitHubRemoteSlug(
     return originSlug ?? fallbackSlug;
 }
 
-function isContainedRealDir(realBase: string, dirPath: string): string | null {
+function buildGitEnv(token?: string): Record<string, string | undefined> {
+    const env: Record<string, string | undefined> = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+    };
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    delete env.GIT_COMMON_DIR;
+    delete env.GIT_INDEX_FILE;
+    delete env.GIT_OBJECT_DIRECTORY;
+    delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    const trimmed = token?.trim();
+    if (trimmed) {
+        const basic = Buffer.from(`x-access-token:${trimmed}`, "utf8").toString(
+            "base64",
+        );
+        env.GIT_CONFIG_COUNT = "1";
+        env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader";
+        env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
+    }
+    return env;
+}
+
+async function readProgressStream(
+    stream: ReadableStream<Uint8Array>,
+    onProgress?: (line: string) => void,
+): Promise<string> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let lastLine = "";
+    let lastErrorLine = "";
+
+    const recordLine = (line: string) => {
+        lastLine = line;
+        if (GIT_ERROR_LINE_RE.test(line)) {
+            lastErrorLine = line;
+        }
+        onProgress?.(line);
+    };
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(PROGRESS_BREAK_RE);
+        buffer = parts.pop() ?? "";
+        for (const part of parts) {
+            const trimmed = part.trim();
+            if (trimmed.length > 0) {
+                recordLine(trimmed);
+            }
+        }
+    }
+    const trailing = (buffer + decoder.decode()).trim();
+    if (trailing.length > 0) {
+        recordLine(trailing);
+    }
+    return lastErrorLine || lastLine;
+}
+
+function resolveContainedTarget(
+    cloneDir: string,
+    targetPath: string,
+): { realBase: string; resolvedTarget: string } {
+    const base = expandPath(cloneDir);
+    const resolvedTarget = resolve(targetPath);
+    let realBase: string;
     try {
-        const real = realpathSync(dirPath);
-        assertContainedPath(realBase, real);
-        return real;
+        realBase = realpathSync(base);
+    } catch {
+        throw new Error(`Clone directory not found: ${base}`);
+    }
+
+    // Accept targets under either the logical or real base path, such as
+    // /tmp and /private/tmp on macOS. Callers enforce real containment below.
+    let lexicallyContained = false;
+    try {
+        assertContainedPath(base, resolvedTarget);
+        lexicallyContained = true;
+    } catch {
+        // Retry against realBase below.
+    }
+    if (!lexicallyContained) {
+        assertContainedPath(realBase, resolvedTarget);
+    }
+    return { realBase, resolvedTarget };
+}
+
+function resolveContainedLocalRepo(
+    cloneDir: string,
+    targetPath: string,
+): { realBase: string; realTarget: string } {
+    const { realBase, resolvedTarget } = resolveContainedTarget(
+        cloneDir,
+        targetPath,
+    );
+    let realTarget: string;
+    try {
+        realTarget = realpathSync(resolvedTarget);
+    } catch {
+        throw new Error(`Directory not found: ${resolvedTarget}`);
+    }
+    assertContainedPath(realBase, realTarget);
+    if (!isGitRepository(realTarget, realBase)) {
+        throw new Error(`Not a git repository: ${realTarget}`);
+    }
+    return { realBase, realTarget };
+}
+
+async function runGitRevParse(
+    cwd: string,
+    args: string[],
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<{ exitCode: number; stdout: string }> {
+    const proc = Bun.spawn(["git", "-C", cwd, "rev-parse", ...args], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+        env,
+    });
+    const onAbort = () => proc.kill();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+        const [stdout, exitCode] = await Promise.all([
+            proc.stdout.text(),
+            proc.exited,
+        ]);
+        return { exitCode, stdout };
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+    }
+}
+
+async function assertEffectiveGitPathsContained(
+    realBase: string,
+    realTarget: string,
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<void> {
+    const res = await runGitRevParse(
+        realTarget,
+        ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
+        env,
+        signal,
+    );
+    if (signal?.aborted) {
+        throw new Error("Pull cancelled");
+    }
+    const lines = res.stdout
+        .split(LINE_BREAK_RE)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+    if (res.exitCode !== 0 || lines.length < 3) {
+        throw new Error(`Unable to verify git repository: ${realTarget}`);
+    }
+    for (const rawPath of lines.slice(0, 3)) {
+        const resolved = resolve(realTarget, rawPath);
+        let realResolved: string;
+        try {
+            realResolved = realpathSync(resolved);
+        } catch {
+            throw new Error(`Refusing unresolvable git path: ${rawPath}`);
+        }
+        assertContainedPath(realBase, realResolved);
+    }
+}
+
+async function readGitHead(
+    realTarget: string,
+    env: Record<string, string | undefined>,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    const res = await runGitRevParse(
+        realTarget,
+        ["--verify", "-q", "HEAD"],
+        env,
+        signal,
+    );
+    if (res.exitCode !== 0) return null;
+    const head = res.stdout.trim();
+    return head.length > 0 ? head : null;
+}
+
+export function getRepoTargetPath(
+    cloneDir: string,
+    owner: string,
+    name: string,
+): string {
+    if (
+        !owner ||
+        !name ||
+        owner.includes("/") ||
+        owner.includes("\\") ||
+        name.includes("/") ||
+        name.includes("\\")
+    ) {
+        throw new Error(`Invalid repository path segment: ${owner}/${name}`);
+    }
+    if (owner === "." || owner === ".." || name === "." || name === "..") {
+        throw new Error(`Unsafe repository path segment: ${owner}/${name}`);
+    }
+    const base = expandPath(cloneDir);
+    const target = resolve(base, owner, name);
+    assertContainedPath(base, target);
+    return target;
+}
+
+export function tryGetRepoTargetPath(
+    cloneDir: string,
+    repo: Pick<StarredRepo, "owner" | "name">,
+): string | null {
+    try {
+        return getRepoTargetPath(cloneDir, repo.owner, repo.name);
     } catch {
         return null;
     }
@@ -368,7 +497,7 @@ export function matchLocalRepos(
     return matched;
 }
 
-export function scanLocalRepos(
+export function findLocalRepos(
     cloneDir: string,
     repos: readonly StarredRepo[],
 ): Map<string, string> {
@@ -380,7 +509,7 @@ export function findLocalRepoPath(
     cloneDir: string,
     repo: Pick<StarredRepo, "owner" | "name">,
 ): string | null {
-    const target = safeRepoTargetPath(cloneDir, repo);
+    const target = tryGetRepoTargetPath(cloneDir, repo);
     if (target) {
         try {
             const realBase = realpathSync(expandPath(cloneDir));
@@ -398,177 +527,6 @@ export function findLocalRepoPath(
     }
     const slug = `${repo.owner}/${repo.name}`.toLowerCase();
     return discoverLocalRepos(cloneDir).get(slug) ?? null;
-}
-
-function buildGitEnv(token?: string): Record<string, string | undefined> {
-    const env: Record<string, string | undefined> = {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-    };
-    delete env.GIT_DIR;
-    delete env.GIT_WORK_TREE;
-    delete env.GIT_COMMON_DIR;
-    delete env.GIT_INDEX_FILE;
-    delete env.GIT_OBJECT_DIRECTORY;
-    delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
-    const trimmed = token?.trim();
-    if (trimmed) {
-        const basic = Buffer.from(`x-access-token:${trimmed}`, "utf8").toString(
-            "base64",
-        );
-        env.GIT_CONFIG_COUNT = "1";
-        env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader";
-        env.GIT_CONFIG_VALUE_0 = `Authorization: basic ${basic}`;
-    }
-    return env;
-}
-
-async function readProgressStream(
-    stream: ReadableStream<Uint8Array>,
-    onProgress?: (line: string) => void,
-): Promise<string> {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let lastLine = "";
-    let lastErrorLine = "";
-
-    const recordLine = (line: string) => {
-        lastLine = line;
-        if (GIT_ERROR_LINE_RE.test(line)) {
-            lastErrorLine = line;
-        }
-        onProgress?.(line);
-    };
-
-    while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split(PROGRESS_BREAK_RE);
-        buffer = parts.pop() ?? "";
-        for (const part of parts) {
-            const trimmed = part.trim();
-            if (trimmed.length > 0) {
-                recordLine(trimmed);
-            }
-        }
-    }
-    const trailing = (buffer + decoder.decode()).trim();
-    if (trailing.length > 0) {
-        recordLine(trailing);
-    }
-    return lastErrorLine || lastLine;
-}
-
-function resolveContainedLocalRepo(
-    cloneDir: string,
-    targetPath: string,
-): { realBase: string; realTarget: string } {
-    const base = expandPath(cloneDir);
-    const resolvedTarget = resolve(targetPath);
-    let realBase: string;
-    try {
-        realBase = realpathSync(base);
-    } catch {
-        throw new Error(`Clone directory not found: ${base}`);
-    }
-
-    let lexicallyContained = false;
-    try {
-        assertContainedPath(base, resolvedTarget);
-        lexicallyContained = true;
-    } catch {
-        // Retry against realBase below.
-    }
-    if (!lexicallyContained) {
-        assertContainedPath(realBase, resolvedTarget);
-    }
-
-    let realTarget: string;
-    try {
-        realTarget = realpathSync(resolvedTarget);
-    } catch {
-        throw new Error(`Directory not found: ${resolvedTarget}`);
-    }
-    assertContainedPath(realBase, realTarget);
-    if (!isGitRepository(realTarget, realBase)) {
-        throw new Error(`Not a git repository: ${realTarget}`);
-    }
-    return { realBase, realTarget };
-}
-
-async function runGitRevParse(
-    cwd: string,
-    args: string[],
-    env: Record<string, string | undefined>,
-    signal?: AbortSignal,
-): Promise<{ exitCode: number; stdout: string }> {
-    const proc = Bun.spawn(["git", "-C", cwd, "rev-parse", ...args], {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        env,
-    });
-    const onAbort = () => proc.kill();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-        const stdout = await new Response(proc.stdout).text();
-        const exitCode = await proc.exited;
-        return { exitCode, stdout };
-    } finally {
-        signal?.removeEventListener("abort", onAbort);
-    }
-}
-
-async function assertEffectiveGitPathsContained(
-    realBase: string,
-    realTarget: string,
-    env: Record<string, string | undefined>,
-    signal?: AbortSignal,
-): Promise<void> {
-    const res = await runGitRevParse(
-        realTarget,
-        ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
-        env,
-        signal,
-    );
-    if (signal?.aborted) {
-        throw new Error("Pull cancelled");
-    }
-    const lines = res.stdout
-        .split(LINE_BREAK_RE)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-    if (res.exitCode !== 0 || lines.length < 3) {
-        throw new Error(`Unable to verify git repository: ${realTarget}`);
-    }
-    for (const rawPath of lines.slice(0, 3)) {
-        const resolved = resolve(realTarget, rawPath);
-        let realResolved: string;
-        try {
-            realResolved = realpathSync(resolved);
-        } catch {
-            throw new Error(`Refusing unresolvable git path: ${rawPath}`);
-        }
-        assertContainedPath(realBase, realResolved);
-    }
-}
-
-async function readGitHead(
-    realTarget: string,
-    env: Record<string, string | undefined>,
-    signal?: AbortSignal,
-): Promise<string | null> {
-    const res = await runGitRevParse(
-        realTarget,
-        ["--verify", "-q", "HEAD"],
-        env,
-        signal,
-    );
-    if (res.exitCode !== 0) return null;
-    const head = res.stdout.trim();
-    return head.length > 0 ? head : null;
 }
 
 export async function pullLocalRepo(
@@ -606,7 +564,7 @@ export async function pullLocalRepo(
 
     try {
         const [stdout, lastErrorLine] = await Promise.all([
-            new Response(proc.stdout).text(),
+            proc.stdout.text(),
             readProgressStream(proc.stderr, onProgress),
         ]);
         const exitCode = await proc.exited;
@@ -634,7 +592,7 @@ export async function pullLocalRepo(
 
 export async function cloneRepo(
     repo: StarredRepo,
-    config: AppConfig,
+    config: Config,
     onProgress?: (line: string) => void,
     token?: string,
     signal?: AbortSignal,
@@ -729,27 +687,10 @@ export async function deleteLocalRepo(
     cloneDir: string,
     targetPath: string,
 ): Promise<string> {
-    const base = expandPath(cloneDir);
-    const resolvedTarget = resolve(targetPath);
-    let realBase: string;
-    try {
-        realBase = realpathSync(base);
-    } catch {
-        throw new Error(`Clone directory not found: ${base}`);
-    }
-
-    // Accept targets under either the logical or real base path, such as
-    // /tmp and /private/tmp on macOS. Real containment is enforced below.
-    let lexicallyContained = false;
-    try {
-        assertContainedPath(base, resolvedTarget);
-        lexicallyContained = true;
-    } catch {
-        // Retry against realBase below.
-    }
-    if (!lexicallyContained) {
-        assertContainedPath(realBase, resolvedTarget);
-    }
+    const { realBase, resolvedTarget } = resolveContainedTarget(
+        cloneDir,
+        targetPath,
+    );
 
     // Use lstatSync so symlinks are detected without following them.
     let stat: Stats;

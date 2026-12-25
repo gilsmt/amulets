@@ -1,7 +1,7 @@
 import { bold, dim, fg, t, type StyledText } from "@opentui/core";
 import { formatShortPath } from "../fs.ts";
-import { safeRepoTargetPath } from "../git.ts";
-import type { StarredRepo } from "../types.ts";
+import { tryGetRepoTargetPath } from "../git.ts";
+import type { StarredRepo } from "../github.ts";
 import type { UIState } from "./state.ts";
 import { getSelectedRepo } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
@@ -452,7 +452,7 @@ export function formatPromptBar(
         };
     }
 
-    const target = safeRepoTargetPath(state.config.cloneDir, selected);
+    const target = tryGetRepoTargetPath(state.config.cloneDir, selected);
     if (!target) {
         return {
             showInput: false,

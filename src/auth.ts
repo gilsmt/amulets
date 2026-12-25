@@ -1,17 +1,33 @@
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
-import { getSessionCachePath } from "./config.ts";
-import { writeTextAtomic } from "./fs.ts";
+import { getCacheDir, writeTextAtomic } from "./fs.ts";
 import { fetchGitHubJson } from "./github.ts";
-import type { AuthSession, AuthSource, DeviceCode } from "./types.ts";
+
+export type AuthSource = "env" | "gh" | "keychain";
+
+export interface AuthSession {
+    readonly token: string;
+    readonly login: string;
+    readonly source: AuthSource;
+}
+
+export interface DeviceCode {
+    readonly deviceCode: string;
+    readonly userCode: string;
+    readonly verificationUri: string;
+    readonly expiresIn: number;
+    readonly interval: number;
+}
 
 const KEYCHAIN_SERVICE = "amulets";
 const KEYCHAIN_ACCOUNT = "github-token";
 const GITHUB_API = "https://api.github.com";
 const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
 const GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const GH_TOKEN_TIMEOUT_MS = 5_000;
 const SHA256_HEX_LENGTH = 64;
 const DEFAULT_DEVICE_EXPIRES_SEC = 900;
 const MIN_DEVICE_POLL_INTERVAL_SEC = 5;
@@ -23,13 +39,92 @@ const OAUTH_HEADERS = {
     "Content-Type": "application/x-www-form-urlencoded",
 } as const;
 
+interface ResolveAuthSessionOptions {
+    readEnvToken?: () => string | null;
+    readKeychainToken?: () => Promise<string | null>;
+    readGhToken?: () => Promise<string | null>;
+    fetchViewerLogin?: (token: string) => Promise<string>;
+}
+
+interface RawDeviceCodeResponse {
+    device_code?: string;
+    user_code?: string;
+    verification_uri?: string;
+    expires_in?: number;
+    interval?: number;
+    error_description?: string;
+}
+
+function getSessionCachePath(): string {
+    return join(getCacheDir(), "session.json");
+}
+
+function hashToken(token: string): string {
+    return createHash("sha256").update(token).digest("hex");
+}
+
+async function readKeychainToken(): Promise<string | null> {
+    try {
+        const token = await secrets.get({
+            service: KEYCHAIN_SERVICE,
+            name: KEYCHAIN_ACCOUNT,
+        });
+        return token?.trim() || null;
+    } catch {
+        return null;
+    }
+}
+
+async function saveKeychainToken(token: string): Promise<void> {
+    await secrets.set({
+        service: KEYCHAIN_SERVICE,
+        name: KEYCHAIN_ACCOUNT,
+        value: token.trim(),
+    });
+}
+
+function loadSessionCache(): { tokenHash: string; login: string } | null {
+    try {
+        const raw: unknown = JSON.parse(
+            readFileSync(getSessionCachePath(), "utf8"),
+        );
+        if (typeof raw !== "object" || raw === null) return null;
+        const record = raw as Record<string, unknown>;
+        if (
+            record.version !== 1 ||
+            typeof record.tokenHash !== "string" ||
+            record.tokenHash.length !== SHA256_HEX_LENGTH ||
+            typeof record.login !== "string" ||
+            record.login.length === 0
+        ) {
+            return null;
+        }
+        return { tokenHash: record.tokenHash, login: record.login };
+    } catch {
+        return null;
+    }
+}
+
+function saveSessionCache(token: string, login: string): void {
+    try {
+        writeTextAtomic(
+            getSessionCachePath(),
+            `${JSON.stringify({
+                version: 1,
+                tokenHash: hashToken(token),
+                login,
+            })}\n`,
+        );
+    } catch {
+        // Session caching is best-effort and must never fail authentication.
+    }
+}
+
 export function readEnvToken(
     env: NodeJS.ProcessEnv = process.env,
 ): string | null {
     return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || null;
 }
-
-const GH_TOKEN_TIMEOUT_MS = 5_000;
 
 export async function readGhToken(
     timeoutMs: number = GH_TOKEN_TIMEOUT_MS,
@@ -42,10 +137,7 @@ export async function readGhToken(
             stderr: "ignore",
             env: process.env,
         });
-        const resultPromise = Promise.all([
-            new Response(proc.stdout).text(),
-            proc.exited,
-        ])
+        const resultPromise = Promise.all([proc.stdout.text(), proc.exited])
             .then(([raw, code]) => {
                 const text = raw.trim();
                 return code === 0 && text.length > 0 ? text : null;
@@ -72,68 +164,15 @@ export async function readGhToken(
     }
 }
 
-async function readKeychainToken(): Promise<string | null> {
-    try {
-        const token = await secrets.get({
-            service: KEYCHAIN_SERVICE,
-            name: KEYCHAIN_ACCOUNT,
-        });
-        return token?.trim() || null;
-    } catch {
-        return null;
-    }
+export function resolveClientId(configClientId?: string): string | null {
+    return (
+        process.env.AMULETS_GITHUB_CLIENT_ID?.trim() ||
+        configClientId?.trim() ||
+        null
+    );
 }
 
-async function saveKeychainToken(token: string): Promise<void> {
-    await secrets.set({
-        service: KEYCHAIN_SERVICE,
-        name: KEYCHAIN_ACCOUNT,
-        value: token.trim(),
-    });
-}
-
-function hashToken(token: string): string {
-    return createHash("sha256").update(token).digest("hex");
-}
-
-function loadCachedSession(): { tokenHash: string; login: string } | null {
-    try {
-        const raw: unknown = JSON.parse(
-            readFileSync(getSessionCachePath(), "utf8"),
-        );
-        if (typeof raw !== "object" || raw === null) return null;
-        const record = raw as Record<string, unknown>;
-        if (
-            record.version !== 1 ||
-            typeof record.tokenHash !== "string" ||
-            record.tokenHash.length !== SHA256_HEX_LENGTH ||
-            typeof record.login !== "string" ||
-            record.login.length === 0
-        ) {
-            return null;
-        }
-        return { tokenHash: record.tokenHash, login: record.login };
-    } catch {
-        return null;
-    }
-}
-
-function saveCachedSession(token: string, login: string): void {
-    try {
-        writeTextAtomic(
-            getSessionCachePath(),
-            `${JSON.stringify({
-                version: 1,
-                tokenHash: hashToken(token),
-                login,
-            })}\n`,
-        );
-    } catch {
-        // Session caching is best-effort and must never fail authentication.
-    }
-}
-
-export function clearCachedSession(): void {
+export function clearSessionCache(): void {
     try {
         rmSync(getSessionCachePath(), { force: true });
     } catch {
@@ -142,7 +181,7 @@ export function clearCachedSession(): void {
 }
 
 export async function deleteKeychainToken(): Promise<boolean> {
-    clearCachedSession();
+    clearSessionCache();
     return secrets.delete({
         service: KEYCHAIN_SERVICE,
         name: KEYCHAIN_ACCOUNT,
@@ -180,15 +219,8 @@ export async function authenticateAndSaveToken(
         throw new Error("Authentication cancelled");
     }
     await saveKeychainToken(token);
-    saveCachedSession(token, login);
+    saveSessionCache(token, login);
     return { token, login, source: "keychain" };
-}
-
-interface ResolveAuthSessionOptions {
-    readEnvToken?: () => string | null;
-    readKeychainToken?: () => Promise<string | null>;
-    readGhToken?: () => Promise<string | null>;
-    fetchViewerLogin?: (token: string) => Promise<string>;
 }
 
 export async function resolveAuthSession(
@@ -198,7 +230,7 @@ export async function resolveAuthSession(
     const getKeychain = options.readKeychainToken ?? readKeychainToken;
     const getGh = options.readGhToken ?? readGhToken;
     const verifyLogin = options.fetchViewerLogin ?? fetchViewerLogin;
-    const cached = loadCachedSession();
+    const cached = loadSessionCache();
 
     const candidates: Array<{
         source: AuthSource;
@@ -217,30 +249,13 @@ export async function resolveAuthSession(
         }
         try {
             const login = await verifyLogin(token);
-            saveCachedSession(token, login);
+            saveSessionCache(token, login);
             return { token, login, source: candidate.source };
         } catch {
             // Try the next credential source when a token is expired, revoked, or offline.
         }
     }
     return null;
-}
-
-export function resolveClientId(configClientId?: string): string | null {
-    return (
-        process.env.AMULETS_GITHUB_CLIENT_ID?.trim() ||
-        configClientId?.trim() ||
-        null
-    );
-}
-
-interface RawDeviceCodeResponse {
-    device_code?: string;
-    user_code?: string;
-    verification_uri?: string;
-    expires_in?: number;
-    interval?: number;
-    error_description?: string;
 }
 
 export async function requestDeviceCode(

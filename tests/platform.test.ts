@@ -16,7 +16,7 @@ import {
     detectEditor,
     parseEditorCommand,
 } from "../src/platform.ts";
-import { getRepoWebUrl } from "../src/github.ts";
+import { getGitHubRepoUrl } from "../src/github.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
 describe("editor detection", () => {
@@ -142,11 +142,11 @@ describe("browser opener", () => {
     test("rejects non-HTTP URLs and unsafe GitHub repo segments", () => {
         expect(() => buildBrowserCommand("file:///etc/passwd")).toThrow();
         expect(() => buildBrowserCommand("javascript:alert(1)")).toThrow();
-        expect(getRepoWebUrl({ owner: "trycompai", name: "comp" })).toBe(
+        expect(getGitHubRepoUrl({ owner: "trycompai", name: "comp" })).toBe(
             "https://github.com/trycompai/comp",
         );
         expect(() =>
-            getRepoWebUrl({ owner: "../evil", name: "repo" }),
+            getGitHubRepoUrl({ owner: "../evil", name: "repo" }),
         ).toThrow();
     });
 });
