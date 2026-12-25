@@ -406,7 +406,7 @@ describe("star cache", () => {
         }
     });
 
-    test("cloneRepo removes staging dir and empty newly created owner dir on failure", async () => {
+    test("cloneRepo removes staging dir and empty owner dir on failure and surfaces fatal stderr", async () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-clone-fail-"));
         const missingRepo = join(base, "does-not-exist-source");
         try {
@@ -420,7 +420,20 @@ describe("star cache", () => {
                     protocol: "ssh",
                     shallow: true,
                 }),
-            ).rejects.toThrow();
+            ).rejects.toThrow(/^fatal:/);
+            expect(existsSync(join(base, "acme"))).toBe(false);
+            expect(readdirSync(base)).toEqual([]);
+
+            // Also clean up an owner dir that already existed when the clone started
+            // (e.g. a sibling repo under the same owner was deleted while cloning).
+            mkdirSync(join(base, "acme"), { recursive: true });
+            await expect(
+                cloneRepo(repo, {
+                    cloneDir: base,
+                    protocol: "ssh",
+                    shallow: true,
+                }),
+            ).rejects.toThrow(/^fatal:/);
             expect(existsSync(join(base, "acme"))).toBe(false);
             expect(readdirSync(base)).toEqual([]);
         } finally {
@@ -973,6 +986,52 @@ exit 1
                 /outside/,
             );
         } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test("pullLocalRepo surfaces git error line instead of trailing hint or Aborting", async () => {
+        const root = mkdtempSync(join(tmpdir(), "amulets-pull-err-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const repoPath = join(cloneDir, "acme", "demo");
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(join(repoPath, ".git"), { recursive: true });
+        writeFileSync(join(repoPath, ".git", "config"), "[core]\n");
+
+        const fakeGit = join(binDir, "git");
+        writeFileSync(
+            fakeGit,
+            `#!/bin/sh
+if [ "$1" = "-C" ] && [ "$3" = "rev-parse" ] && [ "$4" = "--show-toplevel" ]; then
+    printf '%s\\n%s\\n%s\\n' "${repoPath}" "${join(repoPath, ".git")}" "${join(repoPath, ".git")}"
+    exit 0
+fi
+if [ "$1" = "-C" ] && [ "$3" = "rev-parse" ] && [ "$4" = "--verify" ]; then
+    printf 'abc123\\n'
+    exit 0
+fi
+if [ "$1" = "-C" ] && [ "$3" = "pull" ]; then
+    printf 'error: Your local changes to the following files would be overwritten by merge:\\n\\tREADME.md\\nPlease commit your changes or stash them before you merge.\\nAborting\\n' >&2
+    exit 1
+fi
+exit 1
+`,
+            { mode: 0o755 },
+        );
+
+        const prevPath = process.env.PATH;
+        try {
+            process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+            await expect(pullLocalRepo(cloneDir, repoPath)).rejects.toThrow(
+                /^error: Your local changes/,
+            );
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
             rmSync(root, { recursive: true, force: true });
         }
     });

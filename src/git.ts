@@ -28,6 +28,7 @@ const ANY_SECTION_RE = /^\[/;
 const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
 const CLONE_STAGING_PREFIX = ".amulets-clone-";
 const CLONE_STAGING_RE = /^\.amulets-clone-\d+-[0-9a-f]{8}$/;
+const GIT_ERROR_LINE_RE = /^(?:fatal|error):/i;
 
 export function hasControlOrWhitespace(str: string): boolean {
     for (let i = 0; i < str.length; i++) {
@@ -439,6 +440,15 @@ async function readProgressStream(
     const decoder = new TextDecoder();
     let buffer = "";
     let lastLine = "";
+    let lastErrorLine = "";
+
+    const recordLine = (line: string) => {
+        lastLine = line;
+        if (GIT_ERROR_LINE_RE.test(line)) {
+            lastErrorLine = line;
+        }
+        onProgress?.(line);
+    };
 
     while (true) {
         const { done, value } = await reader.read();
@@ -449,17 +459,15 @@ async function readProgressStream(
         for (const part of parts) {
             const trimmed = part.trim();
             if (trimmed.length > 0) {
-                lastLine = trimmed;
-                onProgress?.(trimmed);
+                recordLine(trimmed);
             }
         }
     }
     const trailing = (buffer + decoder.decode()).trim();
     if (trailing.length > 0) {
-        lastLine = trailing;
-        onProgress?.(trailing);
+        recordLine(trailing);
     }
-    return lastLine;
+    return lastErrorLine || lastLine;
 }
 
 function resolveContainedLocalRepo(
@@ -655,8 +663,7 @@ export async function cloneRepo(
     }
 
     const ownerDir = dirname(target);
-    const ownerExisted = existsSync(ownerDir);
-    if (existsSync(base) && ownerExisted) {
+    if (existsSync(base) && existsSync(ownerDir)) {
         assertContainedPath(realpathSync(base), realpathSync(ownerDir));
     }
     mkdirSync(ownerDir, { recursive: true });
@@ -684,12 +691,10 @@ export async function cloneRepo(
         } catch {
             // Best-effort cleanup of staging dir.
         }
-        if (!ownerExisted) {
-            try {
-                rmdirSync(ownerDir);
-            } catch {
-                // Keep owner dir if another entry exists inside it.
-            }
+        try {
+            rmdirSync(ownerDir);
+        } catch {
+            // Keep owner dir if another entry exists inside it.
         }
     };
 
