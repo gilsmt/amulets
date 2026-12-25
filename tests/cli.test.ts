@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { runCli, type CliDeps } from "../src/cli.ts";
 import type { Config } from "../src/config.ts";
-import type { StarredRepo } from "../src/github.ts";
 import type { HistoryEntry } from "../src/history.ts";
+import type { StarredRepo } from "../src/github.ts";
 
 function makeRepo(
     owner: string,
@@ -130,7 +130,7 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
         writeStderr: (text) => {
             stderr += text;
         },
-        launchTui: async () => {
+        launchUI: async () => {
             launchedTui = true;
         },
         ...overrides,
@@ -393,7 +393,7 @@ describe("CLI for agents", () => {
         const mock = createMockCli({
             isStdinTTY: true,
             isStdoutTTY: true,
-            launchTui: async (opts) => {
+            launchUI: async (opts) => {
                 received.push({
                     initialQuery: opts.initialQuery,
                     initialLocalOnly: opts.initialLocalOnly,

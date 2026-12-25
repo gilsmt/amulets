@@ -32,6 +32,42 @@ import {
 } from "./github.ts";
 import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
 
+export interface UILaunchOptions {
+    config: Config;
+    initialSession: AuthSession | null;
+    initialRepos: StarredRepo[];
+    initialQuery?: string;
+    initialLocalOnly?: boolean;
+    refreshOnStart: boolean;
+}
+
+export interface CliDeps {
+    loadConfig: typeof loadConfig;
+    saveConfig: typeof saveConfig;
+    resolveAuthSession: typeof resolveAuthSession;
+    loadStarCache: typeof loadStarCache;
+    saveStarCache: typeof saveStarCache;
+    fetchStarredRepos: typeof fetchStarredRepos;
+    findLocalRepoPath: typeof findLocalRepoPath;
+    findLocalRepos: typeof findLocalRepos;
+    cloneRepo: typeof cloneRepo;
+    deleteLocalRepo: typeof deleteLocalRepo;
+    loadHistory: typeof loadHistory;
+    recordHistory: typeof recordHistory;
+    deleteKeychainToken: typeof deleteKeychainToken;
+    authenticateAndSaveToken: typeof authenticateAndSaveToken;
+    resolveClientId: typeof resolveClientId;
+    requestDeviceCode: typeof requestDeviceCode;
+    pollDeviceToken: typeof pollDeviceToken;
+    readSecretLine: typeof readSecretLine;
+    readStdin: () => Promise<string>;
+    isStdinTTY: boolean;
+    isStdoutTTY: boolean;
+    writeStdout: (text: string) => void;
+    writeStderr: (text: string) => void;
+    launchUI: (opts: UILaunchOptions) => Promise<void>;
+}
+
 const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
 Usage:
@@ -144,42 +180,6 @@ Examples:
   amulets rm trycompai/comp --dir ~/code --yes --json
 `;
 
-export interface TuiLaunchOptions {
-    config: Config;
-    initialSession: AuthSession | null;
-    initialRepos: StarredRepo[];
-    initialQuery?: string;
-    initialLocalOnly?: boolean;
-    refreshOnStart: boolean;
-}
-
-export interface CliDeps {
-    loadConfig: typeof loadConfig;
-    saveConfig: typeof saveConfig;
-    resolveAuthSession: typeof resolveAuthSession;
-    loadStarCache: typeof loadStarCache;
-    saveStarCache: typeof saveStarCache;
-    fetchStarredRepos: typeof fetchStarredRepos;
-    findLocalRepoPath: typeof findLocalRepoPath;
-    findLocalRepos: typeof findLocalRepos;
-    cloneRepo: typeof cloneRepo;
-    deleteLocalRepo: typeof deleteLocalRepo;
-    loadHistory: typeof loadHistory;
-    recordHistory: typeof recordHistory;
-    deleteKeychainToken: typeof deleteKeychainToken;
-    authenticateAndSaveToken: typeof authenticateAndSaveToken;
-    resolveClientId: typeof resolveClientId;
-    requestDeviceCode: typeof requestDeviceCode;
-    pollDeviceToken: typeof pollDeviceToken;
-    readSecretLine: typeof readSecretLine;
-    readStdin: () => Promise<string>;
-    isStdinTTY: boolean;
-    isStdoutTTY: boolean;
-    writeStdout: (text: string) => void;
-    writeStderr: (text: string) => void;
-    launchTui: (opts: TuiLaunchOptions) => Promise<void>;
-}
-
 class DefaultCliDeps implements CliDeps {
     loadConfig = loadConfig;
     saveConfig = saveConfig;
@@ -206,11 +206,11 @@ class DefaultCliDeps implements CliDeps {
     writeStderr = (text: string) => {
         process.stderr.write(text);
     };
-    launchTui: (opts: TuiLaunchOptions) => Promise<void>;
+    launchUI: (opts: UILaunchOptions) => Promise<void>;
 
-    constructor(launchTui?: (opts: TuiLaunchOptions) => Promise<void>) {
-        this.launchTui =
-            launchTui ??
+    constructor(launchUI?: (opts: UILaunchOptions) => Promise<void>) {
+        this.launchUI =
+            launchUI ??
             (async () => {
                 throw new Error("TUI launcher not configured.");
             });
@@ -226,12 +226,6 @@ class DefaultCliDeps implements CliDeps {
 }
 
 const defaultCliDeps: CliDeps = new DefaultCliDeps();
-
-export function createCliDeps(
-    launchTui: (opts: TuiLaunchOptions) => Promise<void>,
-): CliDeps {
-    return new DefaultCliDeps(launchTui);
-}
 
 function writeJson(deps: CliDeps, payload: unknown): void {
     deps.writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
@@ -754,6 +748,12 @@ function validateTopLevelFlags(values: {
     }
 }
 
+export function createCliDeps(
+    launchUI: (opts: UILaunchOptions) => Promise<void>,
+): CliDeps {
+    return new DefaultCliDeps(launchUI);
+}
+
 export async function runCli(
     argv: string[],
     deps: CliDeps = defaultCliDeps,
@@ -966,7 +966,7 @@ export async function runCli(
 
     const cached =
         session && !values.refresh ? deps.loadStarCache(session.login) : null;
-    await deps.launchTui({
+    await deps.launchUI({
         config,
         initialSession: session,
         initialRepos: cached?.repos ?? [],

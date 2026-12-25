@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-import { createCliDeps, runCli, type TuiLaunchOptions } from "./cli.ts";
+import { createCliDeps, runCli, type UILaunchOptions } from "./cli.ts";
 
-async function launchTui(opts: TuiLaunchOptions): Promise<void> {
-    const [{ createCliRenderer }, { mountAmuletsUI }] = await Promise.all([
+async function launchUI(opts: UILaunchOptions): Promise<void> {
+    const [{ createCliRenderer }, { mountUI }] = await Promise.all([
         import("@opentui/core"),
         import("./ui/index.ts"),
     ]);
+
     const renderer = await createCliRenderer({
         exitOnCtrlC: false,
         screenMode: "alternate-screen",
@@ -13,7 +14,7 @@ async function launchTui(opts: TuiLaunchOptions): Promise<void> {
     });
 
     try {
-        mountAmuletsUI(renderer, {
+        mountUI(renderer, {
             config: opts.config,
             initialSession: opts.initialSession,
             initialRepos: opts.initialRepos,
@@ -30,7 +31,7 @@ async function launchTui(opts: TuiLaunchOptions): Promise<void> {
     }
 }
 
-runCli(process.argv.slice(2), createCliDeps(launchTui))
+runCli(process.argv.slice(2), createCliDeps(launchUI))
     .then((code) => {
         if (code !== 0) process.exit(code);
     })

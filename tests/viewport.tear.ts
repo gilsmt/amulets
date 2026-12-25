@@ -12,7 +12,7 @@ import {
     type TestRendererSetup,
 } from "@opentui/core/testing";
 import type { StarredRepo } from "../src/github.ts";
-import { mountAmuletsUI } from "../src/ui/index.ts";
+import { mountUI } from "../src/ui/index.ts";
 
 function makeRepos(count: number, starBump = 0): StarredRepo[] {
     return Array.from({ length: count }, (_, i) => ({
@@ -36,7 +36,7 @@ function makeRepos(count: number, starBump = 0): StarredRepo[] {
 interface ViewportApp {
     setup: TestRendererSetup;
     clock: ManualClock;
-    ui: ReturnType<typeof mountAmuletsUI>;
+    ui: ReturnType<typeof mountUI>;
     width: number;
     height: number;
     syncRevision: number;
@@ -102,7 +102,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 | null,
         };
 
-        const ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountUI(setup.renderer, {
             config: {
                 cloneDir: "/tmp/amulets-tear-vp-dir",
                 protocol: "https",
@@ -142,7 +142,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 openInEditor: async () => {},
                 openInBrowser: async () => {},
                 recordHistory: () => [],
-                fetchStars: () =>
+                fetchStarredRepos: () =>
                     new Promise((resolve) => {
                         base.pendingSync = resolve;
                     }),

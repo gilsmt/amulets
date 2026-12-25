@@ -85,11 +85,11 @@ describe("real PTY smoke tests", () => {
         }
     });
 
-    test("createCliRenderer + mountAmuletsUI enters and exits alt-screen cleanly on q", async () => {
+    test("createCliRenderer + mountUI enters and exits alt-screen cleanly on q", async () => {
         if (process.platform === "win32") return;
         const script = `
 import { createCliRenderer } from "@opentui/core";
-import { mountAmuletsUI } from "./src/ui/index.ts";
+import { mountUI } from "./src/ui/index.ts";
 
 const renderer = await createCliRenderer({
     exitOnCtrlC: false,
@@ -97,7 +97,7 @@ const renderer = await createCliRenderer({
     useMouse: true,
 });
 try {
-    mountAmuletsUI(renderer, {
+    mountUI(renderer, {
         config: { cloneDir: "/tmp/amulets-pty", protocol: "https", shallow: false },
         initialSession: { token: "t", login: "octocat", source: "env" },
         initialRepos: [{
@@ -110,7 +110,9 @@ try {
             cloneUrl: "https://github.com/acme/widget.git",
             sshUrl: "git@github.com:acme/widget.git",
             pushedAt: "2026-01-01T00:00:00Z",
-            archived: false,
+            starredAt: "2026-01-01T00:00:00Z",
+            isFork: false,
+            isArchived: false,
             isPrivate: false,
         }],
         refreshOnStart: false,

@@ -19,7 +19,7 @@ import { formatShortPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
 import type { StarredRepo } from "../github.ts";
 import { copyToClipboard } from "../platform.ts";
-import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
+import { createUIActions, createUIDeps, type UIDeps } from "./actions.ts";
 import {
     MIN_LAYOUT_WIDTH,
     formatFooter,
@@ -43,7 +43,7 @@ import {
     type ThemePalette,
 } from "./theme.ts";
 
-interface AmuletsUIOptions {
+interface UIOptions {
     config: Config;
     initialSession: AuthSession | null;
     initialRepos?: StarredRepo[];
@@ -52,7 +52,7 @@ interface AmuletsUIOptions {
     refreshOnStart?: boolean;
     onExit?: () => void;
     /** Optional dependency overrides for testing */
-    deps?: Partial<AmuletsDeps>;
+    deps?: Partial<UIDeps>;
 }
 
 interface RowCache {
@@ -87,22 +87,16 @@ function resetRowCache(cache: RowCache): void {
     cache.isEmpty = false;
 }
 
-export function mountAmuletsUI(
-    renderer: CliRenderer,
-    options: AmuletsUIOptions,
-) {
+export function mountUI(renderer: CliRenderer, options: UIOptions) {
     const defaultCopyToClipboard = async (text: string): Promise<boolean> => {
         const oscCopied = renderer.copyToClipboardOSC52(text);
         const osCopied = await copyToClipboard(text);
         return osCopied || oscCopied;
     };
-    const deps: AmuletsDeps = options.deps
-        ? {
-              ...defaultDeps,
-              copyToClipboard: defaultCopyToClipboard,
-              ...options.deps,
-          }
-        : { ...defaultDeps, copyToClipboard: defaultCopyToClipboard };
+    const deps = createUIDeps({
+        copyToClipboard: defaultCopyToClipboard,
+        ...options.deps,
+    });
     const primaryEditor = deps.detectEditor();
     const editorLabel = primaryEditor ? primaryEditor.label : "editor";
 

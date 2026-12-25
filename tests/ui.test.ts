@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createTestRenderer, ManualClock } from "@opentui/core/testing";
 import type { StarredRepo } from "../src/github.ts";
-import { mountAmuletsUI } from "../src/ui/index.ts";
+import { mountUI } from "../src/ui/index.ts";
 
 const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -37,7 +37,7 @@ describe("amulets TUI", () => {
         const historyCalls: string[] = [];
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -171,7 +171,7 @@ describe("amulets TUI", () => {
         let cloneCount = 0;
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -217,7 +217,7 @@ describe("amulets TUI", () => {
         const editorCalls: string[] = [];
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -271,7 +271,7 @@ describe("amulets TUI", () => {
             clock,
         });
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -334,7 +334,7 @@ describe("amulets TUI", () => {
         let resolveDelete!: (path: string) => void;
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -398,7 +398,7 @@ describe("amulets TUI", () => {
     test("scrolls smoothly with mouse wheel / trackpad and selects rows on click", async () => {
         const setup = await createTestRenderer({ width: 90, height: 14 });
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -475,7 +475,7 @@ describe("amulets TUI", () => {
         });
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -493,7 +493,7 @@ describe("amulets TUI", () => {
                         discoverCalls++;
                         return new Map(local);
                     },
-                    fetchStars: async ({ onPage }) => {
+                    fetchStarredRepos: async ({ onPage }) => {
                         const all: StarredRepo[] = [];
                         for (const page of pages) {
                             all.push(...page);
@@ -525,7 +525,7 @@ describe("amulets TUI", () => {
     test("clears status banner on page and top/bottom navigation just like j/k", async () => {
         const setup = await createTestRenderer({ width: 96, height: 14 });
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -610,7 +610,7 @@ describe("amulets TUI", () => {
         let savedConfigs = 0;
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -665,7 +665,7 @@ describe("amulets TUI", () => {
         ]);
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -750,7 +750,7 @@ describe("amulets TUI", () => {
         ]);
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -815,7 +815,7 @@ describe("amulets TUI", () => {
         let resolveClone!: (path: string) => void;
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -905,7 +905,7 @@ describe("amulets TUI", () => {
             "special-filter-query-that-is-way-too-long-for-an-80-column-terminal-bar";
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -952,7 +952,7 @@ describe("amulets TUI", () => {
         const setup = await createTestRenderer({ width: 96, height: 14 });
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1011,7 +1011,7 @@ describe("amulets TUI", () => {
         let syncCalls = 0;
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1025,7 +1025,7 @@ describe("amulets TUI", () => {
                 initialRepos: makeRepos(5),
                 refreshOnStart: false,
                 deps: {
-                    fetchStars: async () => {
+                    fetchStarredRepos: async () => {
                         syncCalls++;
                         return { repos: makeRepos(5), totalCount: 5 };
                     },
@@ -1132,7 +1132,7 @@ describe("amulets TUI", () => {
         const pulled: string[] = [];
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1240,7 +1240,7 @@ describe("amulets TUI", () => {
         ]);
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1282,7 +1282,7 @@ describe("amulets TUI", () => {
                 height: 10,
             });
             try {
-                mountAmuletsUI(setupNarrow.renderer, {
+                mountUI(setupNarrow.renderer, {
                     config: {
                         cloneDir: "/tmp/amulets-ui-test",
                         protocol: "https",
@@ -1324,7 +1324,7 @@ describe("amulets TUI", () => {
         ]);
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1402,7 +1402,7 @@ describe("amulets TUI", () => {
         });
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1417,7 +1417,7 @@ describe("amulets TUI", () => {
                 refreshOnStart: true,
                 deps: {
                     discoverLocalRepos: () => new Map(),
-                    fetchStars: () => syncPromise,
+                    fetchStarredRepos: () => syncPromise,
                     copyToClipboard: async () => true,
                     saveStarCache: () => {},
                     saveConfig: () => {},
@@ -1461,7 +1461,7 @@ describe("amulets TUI", () => {
             height: 12,
         });
         try {
-            mountAmuletsUI(setupOffline.renderer, {
+            mountUI(setupOffline.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1476,7 +1476,7 @@ describe("amulets TUI", () => {
                 refreshOnStart: true,
                 deps: {
                     discoverLocalRepos: () => new Map(),
-                    fetchStars: async () => {
+                    fetchStarredRepos: async () => {
                         throw new Error("Unable to connect");
                     },
                     saveStarCache: () => {},
@@ -1518,7 +1518,7 @@ describe("amulets TUI", () => {
         let finishOpen!: () => void;
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1591,7 +1591,7 @@ describe("amulets TUI", () => {
         ]);
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1652,7 +1652,7 @@ describe("amulets TUI", () => {
         const repos = makeRepos(5);
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1694,7 +1694,7 @@ describe("amulets TUI", () => {
         const resolvers: Array<(token: string | null) => void> = [];
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1753,7 +1753,7 @@ describe("amulets TUI", () => {
         let deleteCalls = 0;
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1830,7 +1830,7 @@ describe("amulets TUI", () => {
         let resolvePull!: (res: "updated" | "up-to-date") => void;
 
         try {
-            mountAmuletsUI(setup.renderer, {
+            mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1911,7 +1911,7 @@ describe("amulets TUI", () => {
         }) => void;
 
         try {
-            const ui = mountAmuletsUI(setup.renderer, {
+            const ui = mountUI(setup.renderer, {
                 config: {
                     cloneDir: "/tmp/amulets-ui-test",
                     protocol: "https",
@@ -1926,7 +1926,7 @@ describe("amulets TUI", () => {
                 refreshOnStart: true,
                 deps: {
                     discoverLocalRepos: () => new Map(local),
-                    fetchStars: () =>
+                    fetchStarredRepos: () =>
                         new Promise((resolve) => {
                             finishSync = resolve;
                         }),

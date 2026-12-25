@@ -12,7 +12,7 @@ import {
     type TestRendererSetup,
 } from "@opentui/core/testing";
 import type { StarredRepo } from "../src/github.ts";
-import { mountAmuletsUI } from "../src/ui/index.ts";
+import { mountUI } from "../src/ui/index.ts";
 
 interface Deferred<T> {
     promise: Promise<T>;
@@ -68,7 +68,7 @@ interface PendingPull {
 interface AppInstance {
     setup: TestRendererSetup;
     clock: ManualClock;
-    ui: ReturnType<typeof mountAmuletsUI>;
+    ui: ReturnType<typeof mountUI>;
     clonedByDir: Map<string, Map<string, string>>;
     pendingSyncs: PendingSync[];
     pendingClones: PendingClone[];
@@ -188,7 +188,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
             exited: false,
         };
 
-        const ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountUI(setup.renderer, {
             config: {
                 cloneDir: DIR_A,
                 protocol: "https",
@@ -205,7 +205,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 base.exited = true;
             },
             deps: {
-                fetchStars: ({ signal, onPage }) => {
+                fetchStarredRepos: ({ signal, onPage }) => {
                     const d = deferred<{
                         repos: StarredRepo[];
                         totalCount: number;

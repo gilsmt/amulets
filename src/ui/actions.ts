@@ -46,8 +46,8 @@ import {
     type UIState,
 } from "./state.ts";
 
-export interface AmuletsDeps {
-    fetchStars: typeof fetchStarredRepos;
+export interface UIDeps {
+    fetchStarredRepos: typeof fetchStarredRepos;
     cloneRepo: typeof cloneRepo;
     pullLocalRepo: typeof pullLocalRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
@@ -70,33 +70,12 @@ export interface AmuletsDeps {
     recordHistory: typeof recordHistory;
 }
 
-export const defaultDeps: AmuletsDeps = {
-    fetchStars: fetchStarredRepos,
-    cloneRepo,
-    pullLocalRepo,
-    deleteLocalRepo,
-    discoverLocalRepos,
-    findLocalRepoPath,
-    saveConfig,
-    loadStarCache,
-    saveStarCache,
-    readGhToken,
-    fetchViewerLogin,
-    authenticateAndSaveToken,
-    requestDeviceCode,
-    pollDeviceToken,
-    deleteKeychainToken,
-    resolveClientId,
-    detectEditor: () => detectEditor(),
-    openInEditor,
-    openInBrowser,
-    copyToClipboard,
-    recordHistory,
-};
+const PROGRESS_THROTTLE_MS = 40;
+const DIRECTORY_NOT_FOUND_PREFIX = "Directory not found:";
 
 interface ActionsContext {
     readonly state: UIState;
-    readonly deps: AmuletsDeps;
+    readonly deps: UIDeps;
     readonly primaryEditor: EditorCommand | null;
     readonly terminalHooks: TerminalHooks;
     readonly getListHeight: () => number;
@@ -105,11 +84,35 @@ interface ActionsContext {
     readonly renderPromptBar: () => void;
 }
 
-const PROGRESS_THROTTLE_MS = 40;
-const DIRECTORY_NOT_FOUND_PREFIX = "Directory not found:";
-
 function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
+}
+
+export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
+    return {
+        fetchStarredRepos,
+        cloneRepo,
+        pullLocalRepo,
+        deleteLocalRepo,
+        discoverLocalRepos,
+        findLocalRepoPath,
+        saveConfig,
+        loadStarCache,
+        saveStarCache,
+        readGhToken,
+        fetchViewerLogin,
+        authenticateAndSaveToken,
+        requestDeviceCode,
+        pollDeviceToken,
+        deleteKeychainToken,
+        resolveClientId,
+        detectEditor: () => detectEditor(),
+        openInEditor,
+        openInBrowser,
+        copyToClipboard,
+        recordHistory,
+        ...overrides,
+    };
 }
 
 export function createUIActions(ctx: ActionsContext) {
@@ -273,7 +276,7 @@ export function createUIActions(ctx: ActionsContext) {
             ? null
             : deps.discoverLocalRepos(coldScanDir);
         try {
-            const result = await deps.fetchStars({
+            const result = await deps.fetchStarredRepos({
                 token: activeSession.token,
                 signal: controller.signal,
                 onPage(pageRepos, loaded, total) {

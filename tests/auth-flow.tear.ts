@@ -13,7 +13,7 @@ import {
 } from "@opentui/core/testing";
 import type { DeviceCode } from "../src/auth.ts";
 import type { StarredRepo } from "../src/github.ts";
-import { mountAmuletsUI } from "../src/ui/index.ts";
+import { mountUI } from "../src/ui/index.ts";
 
 interface Deferred<T> {
     promise: Promise<T>;
@@ -58,7 +58,7 @@ interface PendingOp<T> {
 interface AuthApp {
     setup: TestRendererSetup;
     clock: ManualClock;
-    ui: ReturnType<typeof mountAmuletsUI>;
+    ui: ReturnType<typeof mountUI>;
     keychainToken: string | null;
     lastDeleteFailed: boolean;
     pendingGhReads: PendingOp<string | null>[];
@@ -157,7 +157,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
             tokenCounter: 1,
         };
 
-        const ui = mountAmuletsUI(setup.renderer, {
+        const ui = mountUI(setup.renderer, {
             config: {
                 cloneDir: "/tmp/amulets-tear-auth-dir",
                 protocol: "https",
@@ -255,7 +255,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                     base.pendingKeychainDeletes.push(op);
                     return op.deferred.promise;
                 },
-                fetchStars: ({ signal }) => {
+                fetchStarredRepos: ({ signal }) => {
                     const op: PendingOp<{
                         repos: StarredRepo[];
                         totalCount: number;

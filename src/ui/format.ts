@@ -6,16 +6,32 @@ import type { UIState } from "./state.ts";
 import { getSelectedRepo } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
 
+export const MIN_LAYOUT_WIDTH = 20;
+
+const MIN_PROMPT_PREFIX_WIDTH = 10;
+const WHITESPACE_RUN_RE = /\s+/g;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 interface MeasuredText {
     readonly text: string;
     readonly width: number;
 }
 
-export const MIN_LAYOUT_WIDTH = 20;
-const MIN_PROMPT_PREFIX_WIDTH = 10;
-const WHITESPACE_RUN_RE = /\s+/g;
+interface FormatRowOptions {
+    readonly isSelected: boolean;
+    readonly isCloned: boolean;
+    readonly isBusy: boolean;
+    readonly width: number;
+    readonly theme: ThemePalette;
+}
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+interface FormattedPromptBar {
+    readonly showInput: boolean;
+    readonly prefix: StyledText | "";
+    readonly status: StyledText | "";
+    readonly placeholder: string;
+}
 
 function isNonWhitespaceControlByte(code: number): boolean {
     return (
@@ -149,14 +165,6 @@ export function formatHeader(
     return t`${bold(fg(theme.accent)(" amulets"))}${mutedText(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}${mutedText(spacer + rightMeasured.text, theme)}`;
 }
 
-interface FormatRowOptions {
-    readonly isSelected: boolean;
-    readonly isCloned: boolean;
-    readonly isBusy: boolean;
-    readonly width: number;
-    readonly theme: ThemePalette;
-}
-
 export function formatRow(
     repo: StarredRepo,
     opts: FormatRowOptions,
@@ -288,13 +296,6 @@ export function formatStaticView(
     }
 
     return null;
-}
-
-interface FormattedPromptBar {
-    readonly showInput: boolean;
-    readonly prefix: StyledText | "";
-    readonly status: StyledText | "";
-    readonly placeholder: string;
 }
 
 export function formatPromptBar(
