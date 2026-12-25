@@ -11,6 +11,8 @@ async function launchUI(opts: UILaunchOptions): Promise<void> {
         exitOnCtrlC: false,
         screenMode: "alternate-screen",
         useMouse: true,
+        enableMouseMovement: false,
+        openConsoleOnError: false,
     });
 
     try {

@@ -316,23 +316,21 @@ async function runGitRevParse(
     env: Record<string, string | undefined>,
     signal?: AbortSignal,
 ): Promise<{ exitCode: number; stdout: string }> {
+    if (signal?.aborted) {
+        return { exitCode: -1, stdout: "" };
+    }
     const proc = Bun.spawn(["git", "-C", cwd, "rev-parse", ...args], {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "ignore",
         env,
+        signal,
     });
-    const onAbort = () => proc.kill();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-        const [stdout, exitCode] = await Promise.all([
-            proc.stdout.text(),
-            proc.exited,
-        ]);
-        return { exitCode, stdout };
-    } finally {
-        signal?.removeEventListener("abort", onAbort);
-    }
+    const [stdout, exitCode] = await Promise.all([
+        proc.stdout.text(),
+        proc.exited,
+    ]);
+    return { exitCode, stdout };
 }
 
 async function assertEffectiveGitPathsContained(
