@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, parse, resolve } from "node:path";
 import { expandPath, getXdgDir, writeTextAtomic } from "./fs.ts";
 
 export interface Config {
@@ -12,6 +12,16 @@ export interface Config {
 
 function getConfigPath(): string {
     return join(getXdgDir("XDG_CONFIG_HOME", ".config"), "config.json");
+}
+
+export function resolveCloneDir(input: string): string {
+    const resolved = expandPath(input);
+    if (parse(resolved).root === resolved) {
+        throw new Error(
+            `Refusing filesystem root as clone directory: ${resolved}`,
+        );
+    }
+    return resolved;
 }
 
 export function loadConfig(): Config {
@@ -30,11 +40,16 @@ export function loadConfig(): Config {
         const raw = parsed as Record<string, unknown>;
         const rawCloneDir = raw.cloneDir;
         const rawClientId = raw.clientId;
+        let cloneDir = fallback.cloneDir;
+        if (typeof rawCloneDir === "string" && rawCloneDir.trim().length > 0) {
+            try {
+                cloneDir = resolveCloneDir(rawCloneDir);
+            } catch {
+                // Keep default cloneDir if the saved path is invalid or a filesystem root.
+            }
+        }
         return {
-            cloneDir:
-                typeof rawCloneDir === "string" && rawCloneDir.trim().length > 0
-                    ? expandPath(rawCloneDir)
-                    : fallback.cloneDir,
+            cloneDir,
             protocol: raw.protocol === "ssh" ? "ssh" : "https",
             shallow: raw.shallow === true,
             clientId:
@@ -50,7 +65,7 @@ export function loadConfig(): Config {
 export function saveConfig(config: Config): void {
     const serialized = `${JSON.stringify(
         {
-            cloneDir: expandPath(config.cloneDir),
+            cloneDir: resolveCloneDir(config.cloneDir),
             protocol: config.protocol,
             shallow: config.shallow,
             ...(config.clientId ? { clientId: config.clientId } : {}),

@@ -10,9 +10,14 @@ import {
     resolveClientId,
     type AuthSession,
 } from "./auth.ts";
-import { loadConfig, saveConfig, type Config } from "./config.ts";
+import {
+    loadConfig,
+    resolveCloneDir,
+    saveConfig,
+    type Config,
+} from "./config.ts";
 import { filterRepos } from "./filter.ts";
-import { expandPath, formatShortPath } from "./fs.ts";
+import { formatShortPath } from "./fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
@@ -341,7 +346,7 @@ function parseDirFlag(
     if (raw.startsWith("-")) {
         throw missingValueError("--dir", example);
     }
-    return expandPath(raw);
+    return resolveCloneDir(raw);
 }
 
 function recordBestEffort(

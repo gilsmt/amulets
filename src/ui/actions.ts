@@ -9,8 +9,8 @@ import {
     resolveClientId,
     type AuthSession,
 } from "../auth.ts";
-import { saveConfig, type Config } from "../config.ts";
-import { expandPath, formatShortPath } from "../fs.ts";
+import { resolveCloneDir, saveConfig, type Config } from "../config.ts";
+import { formatShortPath } from "../fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
@@ -927,7 +927,7 @@ export function createUIActions(ctx: ActionsContext) {
         const trimmed = rawInput.trim();
         if (trimmed.length > 0) {
             try {
-                const cloneDir = expandPath(trimmed);
+                const cloneDir = resolveCloneDir(trimmed);
                 updateConfig(
                     {
                         cloneDir,

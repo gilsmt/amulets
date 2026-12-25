@@ -33,10 +33,10 @@ async function launchUI(opts: UILaunchOptions): Promise<void> {
 
 runCli(process.argv.slice(2), createCliDeps(launchUI))
     .then((code) => {
-        if (code !== 0) process.exit(code);
+        if (code !== 0) process.exitCode = code;
     })
     .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`amulets: ${msg}`);
-        process.exit(1);
+        process.exitCode = 1;
     });

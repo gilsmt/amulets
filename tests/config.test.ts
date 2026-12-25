@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadConfig, resolveCloneDir } from "../src/config.ts";
 import { assertContainedPath, expandPath, getCacheDir } from "../src/fs.ts";
 import {
     cloneRepo,
@@ -89,6 +90,37 @@ describe("config & path safety", () => {
 
     test("expandPath rejects empty input instead of resolving to cwd", () => {
         expect(() => expandPath("   ")).toThrow();
+    });
+
+    test("resolveCloneDir rejects filesystem root and loadConfig falls back safely", () => {
+        expect(() => resolveCloneDir("/")).toThrow(/filesystem root/);
+
+        const prevConfigHome = process.env.XDG_CONFIG_HOME;
+        const configHome = mkdtempSync(join(tmpdir(), "amulets-cfg-root-"));
+        process.env.XDG_CONFIG_HOME = configHome;
+        try {
+            mkdirSync(join(configHome, "amulets"), { recursive: true });
+            writeFileSync(
+                join(configHome, "amulets", "config.json"),
+                JSON.stringify({
+                    cloneDir: "/",
+                    protocol: "ssh",
+                    shallow: true,
+                }),
+                "utf8",
+            );
+            const loaded = loadConfig();
+            expect(loaded.cloneDir).toBe(join(homedir(), "Downloads"));
+            expect(loaded.protocol).toBe("ssh");
+            expect(loaded.shallow).toBe(true);
+        } finally {
+            if (prevConfigHome === undefined) {
+                delete process.env.XDG_CONFIG_HOME;
+            } else {
+                process.env.XDG_CONFIG_HOME = prevConfigHome;
+            }
+            rmSync(configHome, { recursive: true, force: true });
+        }
     });
 });
 

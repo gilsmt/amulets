@@ -182,6 +182,7 @@ describe("CLI for agents", () => {
             ["--token-stdin"],
             ["--filter", "zig"],
             ["--local"],
+            ["--dir", "/"],
             ["--dir", "--json"],
             ["--filter", "--json"],
             ["bogus-cmd"],
