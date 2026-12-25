@@ -11,6 +11,10 @@ interface MeasuredText {
     readonly width: number;
 }
 
+export const MIN_LAYOUT_WIDTH = 20;
+const MIN_PROMPT_PREFIX_WIDTH = 10;
+const WHITESPACE_RUN_RE = /\s+/g;
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function isNonWhitespaceControlByte(code: number): boolean {
@@ -51,7 +55,7 @@ function sanitizeRemoteText(str: string): string {
             out += stripped[i]!;
         }
     }
-    return out.replace(/\s+/g, " ").trim();
+    return out.replace(WHITESPACE_RUN_RE, " ").trim();
 }
 
 function measureAndTruncate(str: string, maxWidth: number): MeasuredText {
@@ -120,7 +124,7 @@ export function formatHeader(
     width: number,
     theme: ThemePalette,
 ): StyledText {
-    const safeWidth = Math.max(20, width);
+    const safeWidth = Math.max(MIN_LAYOUT_WIDTH, width);
     const userPart = state.session ? `@${state.session.login}` : "signed out";
     const countPart =
         state.filteredIndices.length === state.repos.length
@@ -299,7 +303,7 @@ export function formatPromptBar(
     editorLabel: string,
     theme: ThemePalette,
 ): FormattedPromptBar {
-    const safeWidth = Math.max(20, width);
+    const safeWidth = Math.max(MIN_LAYOUT_WIDTH, width);
 
     if (state.mode.kind === "filter") {
         return {
@@ -338,7 +342,7 @@ export function formatPromptBar(
     if (state.mode.kind === "confirm-delete") {
         const shortTarget = truncate(
             formatShortPath(state.mode.targetPath),
-            Math.max(10, safeWidth - 36),
+            Math.max(MIN_PROMPT_PREFIX_WIDTH, safeWidth - 36),
         );
         return {
             showInput: false,
@@ -363,7 +367,10 @@ export function formatPromptBar(
                 ? ` /${state.query}`
                 : "";
     if (rawPrefix.length > 0) {
-        const maxPrefixWidth = Math.max(10, Math.floor(safeWidth * 0.35));
+        const maxPrefixWidth = Math.max(
+            MIN_PROMPT_PREFIX_WIDTH,
+            Math.floor(safeWidth * 0.35),
+        );
         const measured = measureAndTruncate(rawPrefix, maxPrefixWidth - 1);
         queryPrefix = `${measured.text} `;
         queryPrefixWidth = measured.width + 1;
@@ -371,7 +378,10 @@ export function formatPromptBar(
     const prefix = queryPrefix
         ? t`${fg(state.localOnly ? theme.green : theme.accent)(queryPrefix)}`
         : "";
-    const remaining = Math.max(10, safeWidth - queryPrefixWidth);
+    const remaining = Math.max(
+        MIN_PROMPT_PREFIX_WIDTH,
+        safeWidth - queryPrefixWidth,
+    );
 
     if (state.status) {
         const text = truncate(
@@ -423,8 +433,13 @@ export function formatPromptBar(
     if (localPath) {
         const actions = `  [e] ${editorLabel}  [o] github  [↵] delete`;
         const available = remaining - (Bun.stringWidth(actions) | 0) - 1;
-        const badges = fitBadges(Math.max(0, available - 10));
-        const maxPrefix = Math.max(10, available - badges.width);
+        const badges = fitBadges(
+            Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
+        );
+        const maxPrefix = Math.max(
+            MIN_PROMPT_PREFIX_WIDTH,
+            available - badges.width,
+        );
         const pathLabel = truncate(
             ` ● ${formatShortPath(localPath)}`,
             maxPrefix,
@@ -449,10 +464,10 @@ export function formatPromptBar(
 
     const githubHint = "  [o] github";
     const available = remaining - (Bun.stringWidth(githubHint) | 0) - 1;
-    const badges = fitBadges(Math.max(0, available - 10));
+    const badges = fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH));
     const cloneHint = truncate(
         ` [↵] clone → ${formatShortPath(target)}`,
-        Math.max(10, available - badges.width),
+        Math.max(MIN_PROMPT_PREFIX_WIDTH, available - badges.width),
     );
     return {
         showInput: false,
@@ -468,7 +483,7 @@ export function formatFooter(
     editorLabel: string,
     theme: ThemePalette,
 ): StyledText {
-    const safeWidth = Math.max(20, width);
+    const safeWidth = Math.max(MIN_LAYOUT_WIDTH, width);
     const selected = getSelectedRepo(state);
     const isSelectedCloned = selected
         ? state.localRepos.has(selected.fullName)

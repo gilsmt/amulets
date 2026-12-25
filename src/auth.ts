@@ -9,6 +9,12 @@ import type { AuthSession, AuthSource, DeviceCode } from "./types.ts";
 const KEYCHAIN_SERVICE = "amulets";
 const KEYCHAIN_ACCOUNT = "github-token";
 const GITHUB_API = "https://api.github.com";
+const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
+const GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const SHA256_HEX_LENGTH = 64;
+const DEFAULT_DEVICE_EXPIRES_SEC = 900;
+const MIN_DEVICE_POLL_INTERVAL_SEC = 5;
+const DEVICE_SLOW_DOWN_STEP_MS = 5_000;
 
 // GitHub's OAuth endpoints expect form-encoded bodies, not JSON.
 const OAUTH_HEADERS = {
@@ -99,7 +105,7 @@ function loadCachedSession(): { tokenHash: string; login: string } | null {
         if (
             record.version !== 1 ||
             typeof record.tokenHash !== "string" ||
-            record.tokenHash.length !== 64 ||
+            record.tokenHash.length !== SHA256_HEX_LENGTH ||
             typeof record.login !== "string" ||
             record.login.length === 0
         ) {
@@ -241,7 +247,7 @@ export async function requestDeviceCode(
     signal?: AbortSignal,
 ): Promise<DeviceCode> {
     const data = await fetchGitHubJson<RawDeviceCodeResponse>(
-        "https://github.com/login/device/code",
+        GITHUB_DEVICE_CODE_URL,
         {
             method: "POST",
             headers: OAUTH_HEADERS,
@@ -275,8 +281,8 @@ export async function requestDeviceCode(
         deviceCode: data.device_code,
         userCode: data.user_code,
         verificationUri: parsedUri.toString(),
-        expiresIn: data.expires_in ?? 900,
-        interval: data.interval ?? 5,
+        expiresIn: data.expires_in ?? DEFAULT_DEVICE_EXPIRES_SEC,
+        interval: data.interval ?? MIN_DEVICE_POLL_INTERVAL_SEC,
     };
 }
 
@@ -285,7 +291,8 @@ export async function pollDeviceToken(
     device: DeviceCode,
     signal?: AbortSignal,
 ): Promise<string> {
-    let intervalMs = Math.max(device.interval, 5) * 1000;
+    let intervalMs =
+        Math.max(device.interval, MIN_DEVICE_POLL_INTERVAL_SEC) * 1000;
     const deadline = Date.now() + device.expiresIn * 1000;
 
     while (Date.now() < deadline) {
@@ -301,7 +308,7 @@ export async function pollDeviceToken(
             error_description?: string;
             interval?: number;
         }>(
-            "https://github.com/login/oauth/access_token",
+            GITHUB_OAUTH_TOKEN_URL,
             {
                 method: "POST",
                 headers: OAUTH_HEADERS,
@@ -326,8 +333,11 @@ export async function pollDeviceToken(
                 intervalMs =
                     typeof body.interval === "number" &&
                     Number.isFinite(body.interval)
-                        ? Math.max(body.interval, 5) * 1000
-                        : intervalMs + 5000;
+                        ? Math.max(
+                              body.interval,
+                              MIN_DEVICE_POLL_INTERVAL_SEC,
+                          ) * 1000
+                        : intervalMs + DEVICE_SLOW_DOWN_STEP_MS;
                 break;
             case "expired_token":
                 throw new Error("Device code expired. Please try again.");

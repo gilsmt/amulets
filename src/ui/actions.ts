@@ -103,6 +103,9 @@ interface ActionsContext {
     readonly renderPromptBar: () => void;
 }
 
+const PROGRESS_THROTTLE_MS = 40;
+const DIRECTORY_NOT_FOUND_PREFIX = "Directory not found:";
+
 function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
@@ -438,7 +441,7 @@ export function createUIActions(ctx: ActionsContext) {
                 (line) => {
                     if (isSessionStale(opEpoch, cloneController.signal)) return;
                     const now = Number(performance.now());
-                    if (now - lastProgressAt < 40) return;
+                    if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
                     lastProgressAt = now;
                     state.status = {
                         text: `${repo.fullName}: ${line}`,
@@ -531,7 +534,7 @@ export function createUIActions(ctx: ActionsContext) {
                 (line) => {
                     if (isSessionStale(opEpoch, pullController.signal)) return;
                     const now = Number(performance.now());
-                    if (now - lastProgressAt < 40) return;
+                    if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
                     lastProgressAt = now;
                     state.status = {
                         text: `${repo.fullName}: ${line}`,
@@ -554,7 +557,7 @@ export function createUIActions(ctx: ActionsContext) {
             if (isSessionStale(opEpoch, pullController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             const msg = errorMessage(err);
-            if (msg.startsWith("Directory not found:")) {
+            if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
                 reconcileLocalRepo(repo, cloneDirSnapshot);
             }
             setStatus(`Pull failed (${repo.fullName}): ${msg}`, "error");
@@ -594,7 +597,7 @@ export function createUIActions(ctx: ActionsContext) {
         } catch (err) {
             if (state.destroyed) return;
             const msg = errorMessage(err);
-            if (msg.startsWith("Directory not found:")) {
+            if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
                 reconcileLocalRepo(repo, cloneDirSnapshot);
             }
             if (isSessionStale(opEpoch)) return;
@@ -651,7 +654,7 @@ export function createUIActions(ctx: ActionsContext) {
             .catch((err) => {
                 if (state.destroyed) return;
                 const msg = errorMessage(err);
-                if (msg.startsWith("Directory not found:")) {
+                if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
                     reconcileLocalRepo(repo, cloneDirSnapshot);
                 }
                 if (isSessionStale(opEpoch)) {

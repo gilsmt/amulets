@@ -15,10 +15,12 @@ export interface ThemePalette {
 
 type Rgb = readonly [number, number, number];
 
+const HEX_COLOR_RE = /^[0-9a-fA-F]{6}$/;
+
 function parseHexRgb(hex: string | null | undefined): Rgb | null {
     if (!hex) return null;
     const clean = hex.startsWith("#") ? hex.slice(1) : hex;
-    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+    if (!HEX_COLOR_RE.test(clean)) return null;
     return [
         Number.parseInt(clean.slice(0, 2), 16),
         Number.parseInt(clean.slice(2, 4), 16),

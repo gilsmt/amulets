@@ -19,6 +19,7 @@ import { copyToSystemClipboard } from "../system.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
 import {
+    MIN_LAYOUT_WIDTH,
     formatFooter,
     formatHeader,
     formatPromptBar,
@@ -318,7 +319,7 @@ export function mountAmuletsUI(
     }
 
     function renderList(listHeight: number): void {
-        const width = Math.max(20, getRendererWidth());
+        const width = Math.max(MIN_LAYOUT_WIDTH, getRendererWidth());
         ensureRowPool(listHeight);
 
         const staticLines = formatStaticView(state, theme);

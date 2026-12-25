@@ -29,6 +29,9 @@ const URL_LINE_RE = /^url\s*=\s*(.+)$/i;
 const CLONE_STAGING_PREFIX = ".amulets-clone-";
 const CLONE_STAGING_RE = /^\.amulets-clone-\d+-[0-9a-f]{8}$/;
 const GIT_ERROR_LINE_RE = /^(?:fatal|error):/i;
+const LINE_BREAK_RE = /\r?\n/;
+const GITDIR_LINE_RE = /^gitdir:\s*(.+)$/i;
+const PROGRESS_BREAK_RE = /[\r\n]+/;
 
 export function hasControlOrWhitespace(str: string): boolean {
     for (let i = 0; i < str.length; i++) {
@@ -167,8 +170,10 @@ function resolveGitConfigPath(
     }
     if (stat.isFile()) {
         try {
-            const firstLine = readFileSync(dotGit, "utf8").split(/\r?\n/)[0];
-            const match = firstLine?.match(/^gitdir:\s*(.+)$/i);
+            const firstLine = readFileSync(dotGit, "utf8").split(
+                LINE_BREAK_RE,
+            )[0];
+            const match = firstLine?.match(GITDIR_LINE_RE);
             if (!match?.[1]) return null;
             const gitDir = resolve(dirPath, match[1].trim());
             const realGitDir = isContainedRealDir(realBase, gitDir);
@@ -227,7 +232,7 @@ function readGitHubRemoteSlug(
     let originSlug: string | null = null;
     let fallbackSlug: string | null = null;
 
-    for (const rawLine of content.split(/\r?\n/)) {
+    for (const rawLine of content.split(LINE_BREAK_RE)) {
         const line = rawLine.trim();
         if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) {
             continue;
@@ -454,7 +459,7 @@ async function readProgressStream(
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split(/[\r\n]+/);
+        const parts = buffer.split(PROGRESS_BREAK_RE);
         buffer = parts.pop() ?? "";
         for (const part of parts) {
             const trimmed = part.trim();
@@ -546,7 +551,7 @@ async function assertEffectiveGitPathsContained(
         throw new Error("Pull cancelled");
     }
     const lines = res.stdout
-        .split(/\r?\n/)
+        .split(LINE_BREAK_RE)
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
     if (res.exitCode !== 0 || lines.length < 3) {

@@ -9,6 +9,8 @@ interface IndexedRepo {
     readonly description: string;
 }
 
+const TOKEN_SPLIT_RE = /\s+/;
+
 let cachedRepos: readonly StarredRepo[] | null = null;
 let cachedIndex: IndexedRepo[] = [];
 
@@ -68,7 +70,7 @@ export function filterRepos(
         return indices;
     }
 
-    const tokens = trimmed.split(/\s+/);
+    const tokens = trimmed.split(TOKEN_SPLIT_RE);
     const indexed = getSearchIndex(repos);
     const scored: Array<{ index: number; score: number }> = [];
 
