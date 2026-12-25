@@ -16,7 +16,7 @@
         "format": "bun fmt",
         "lint": "bun lint",
         "test": "bun test",
-        "test:tear": "tear test tests/ui.tear.ts tests/github-fs.tear.ts tests/auth-flow.tear.ts tests/git-discovery.tear.ts tests/github-protocol.tear.ts tests/viewport.tear.ts --runs 200",
+        "test:tear": "tear test tests/ui.tear.ts tests/github-fs.tear.ts tests/auth-flow.tear.ts tests/git-discovery.tear.ts tests/github-protocol.tear.ts tests/viewport.tear.ts --runs 200 && tear test tests/git-ops.tear.ts --runs 30",
         "bench": "bun run scripts/bench.ts"
     },
     "devDependencies": {

@@ -293,7 +293,11 @@ export default test<Act, null, { git: typeof gitHost }>({
         const a = sent.action;
         const res = reply as Reply;
         if (a.op === "clone" && a.idx === 2) {
-            assert(!res.ok, "ghost-clone-fails", "clone without a remote succeeded");
+            assert(
+                !res.ok,
+                "ghost-clone-fails",
+                "clone without a remote succeeded",
+            );
             assert(
                 Boolean(res.error?.includes("fatal:")),
                 "clone-error-has-fatal-line",
@@ -333,7 +337,10 @@ export default test<Act, null, { git: typeof gitHost }>({
         );
         for (const r of REPOS) {
             const onDisk = existsSync(
-                join(getRepoTargetPath(w.apps.git.base, r.owner, r.name), ".git"),
+                join(
+                    getRepoTargetPath(w.apps.git.base, r.owner, r.name),
+                    ".git",
+                ),
             );
             assert(
                 onDisk === s.local.includes(r.fullName),
