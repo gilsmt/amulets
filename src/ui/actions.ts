@@ -30,7 +30,6 @@ import {
 } from "../github.ts";
 import { recordHistory, type HistoryAction } from "../history.ts";
 import {
-    copyToClipboard,
     detectEditor,
     openInBrowser,
     openInEditor,
@@ -109,7 +108,7 @@ export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
         detectEditor: () => detectEditor(),
         openInEditor,
         openInBrowser,
-        copyToClipboard,
+        copyToClipboard: async () => false,
         recordHistory,
         ...overrides,
     };

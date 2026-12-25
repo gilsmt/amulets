@@ -1,7 +1,7 @@
-import { bold, dim, fg, t, type StyledText } from "@opentui/core";
+import { bold, dim, fg, link, t, type StyledText } from "@opentui/core";
 import { formatShortPath } from "../fs.ts";
 import { tryGetRepoTargetPath } from "../git.ts";
-import type { StarredRepo } from "../github.ts";
+import { getGitHubRepoUrl, type StarredRepo } from "../github.ts";
 import type { UIState } from "./state.ts";
 import { getSelectedRepo } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
@@ -146,6 +146,16 @@ function mutedText(text: string, theme: ThemePalette) {
         : dim(fg(theme.text)(text));
 }
 
+function tryGetGitHubRepoUrl(
+    repo: Pick<StarredRepo, "owner" | "name">,
+): string | null {
+    try {
+        return getGitHubRepoUrl(repo);
+    } catch {
+        return null;
+    }
+}
+
 export function formatHeader(
     state: UIState,
     width: number,
@@ -272,11 +282,12 @@ export function formatStaticView(
     }
 
     if (state.mode.kind === "auth-device") {
+        const uri = state.mode.device.verificationUri;
         return [
             "",
             t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
             "",
-            t`  ${fg(theme.text)("1. Open:")}  ${bold(fg(theme.text)(state.mode.device.verificationUri))}`,
+            t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
             t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
             "",
             t`  ${mutedText("Waiting for browser authorization… (Esc to cancel)", theme)}`,
@@ -448,6 +459,11 @@ export function formatPromptBar(
         return { text, width: used };
     };
 
+    const githubUrl = tryGetGitHubRepoUrl(selected);
+    const githubAction = githubUrl
+        ? link(githubUrl)(fg(theme.accent)("[o] github"))
+        : fg(theme.accent)("[o] github");
+
     const localPath = state.localRepos.get(selected.fullName);
     if (localPath) {
         const actions = `  [e] ${editorLabel}  [o] github  [↵] delete`;
@@ -466,7 +482,7 @@ export function formatPromptBar(
         return {
             showInput: false,
             prefix,
-            status: t`${fg(theme.green)(pathLabel)}${mutedText(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${fg(theme.accent)("[o] github")}  ${mutedText("[↵] delete", theme)}`,
+            status: t`${fg(theme.green)(pathLabel)}${mutedText(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${githubAction}  ${mutedText("[↵] delete", theme)}`,
             placeholder: "",
         };
     }
@@ -491,7 +507,7 @@ export function formatPromptBar(
     return {
         showInput: false,
         prefix,
-        status: t`${mutedText(cloneHint + badges.text, theme)}  ${fg(theme.accent)("[o] github")}`,
+        status: t`${mutedText(cloneHint + badges.text, theme)}  ${githubAction}`,
         placeholder: "",
     };
 }

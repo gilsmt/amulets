@@ -1,22 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import {
-    chmodSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    writeFileSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { getGitHubRepoUrl } from "../src/github.ts";
 import {
     buildBrowserCommand,
-    buildClipboardCommand,
-    buildClipboardCommands,
-    copyToClipboard,
     detectEditor,
     parseEditorCommand,
 } from "../src/platform.ts";
-import { getGitHubRepoUrl } from "../src/github.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
 describe("editor detection", () => {
@@ -182,98 +172,6 @@ describe("browser opener", () => {
         expect(() =>
             getGitHubRepoUrl({ owner: "../evil", name: "repo" }),
         ).toThrow();
-    });
-});
-
-describe("clipboard command builder", () => {
-    test("selects platform-appropriate clipboard command", () => {
-        expect(
-            buildClipboardCommand({
-                platform: "darwin",
-                which: (bin) => (bin === "pbcopy" ? "/usr/bin/pbcopy" : null),
-            }),
-        ).toEqual(["pbcopy"]);
-        expect(
-            buildClipboardCommand({
-                platform: "linux",
-                env: { WAYLAND_DISPLAY: "wayland-0" },
-                which: (bin) => (bin === "wl-copy" ? "/usr/bin/wl-copy" : null),
-            }),
-        ).toEqual(["wl-copy"]);
-        expect(
-            buildClipboardCommand({
-                platform: "linux",
-                env: { DISPLAY: ":0" },
-                which: (bin) => (bin === "xclip" ? "/usr/bin/xclip" : null),
-            }),
-        ).toEqual(["xclip", "-selection", "clipboard"]);
-        expect(
-            buildClipboardCommand({
-                platform: "linux",
-                env: {},
-                which: () => "/usr/bin/xclip",
-            }),
-        ).toBeNull();
-        expect(
-            buildClipboardCommands({
-                platform: "linux",
-                env: { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
-                which: (bin) => `/usr/bin/${bin}`,
-            }),
-        ).toEqual([
-            ["wl-copy"],
-            ["xclip", "-selection", "clipboard"],
-            ["xsel", "--clipboard", "--input"],
-        ]);
-    });
-
-    test("falls back to next Linux clipboard backend on runtime failure and enforces timeout", async () => {
-        if (process.platform === "win32") return;
-        const binDir = mkdtempSync(join(tmpdir(), "amulets-clip-"));
-        const outFile = join(binDir, "copied.txt");
-        const prevPath = process.env.PATH;
-
-        try {
-            const writeShim = (name: string, body: string) => {
-                const file = join(binDir, name);
-                writeFileSync(file, `#!/bin/sh\n${body}\n`, "utf8");
-                chmodSync(file, 0o755);
-            };
-            writeShim("wl-copy", "exit 1");
-            writeShim("xclip", `cat > "${outFile}"`);
-            writeShim("xsel", "exec sleep 10");
-
-            process.env.PATH = `${binDir}:${prevPath ?? ""}`;
-
-            const ok = await copyToClipboard("https://github.com/a/b", {
-                platform: "linux",
-                env: { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
-                which: (bin) =>
-                    bin === "wl-copy" || bin === "xclip"
-                        ? join(binDir, bin)
-                        : null,
-                timeoutMs: 1_000,
-            });
-            expect(ok).toBe(true);
-            expect(readFileSync(outFile, "utf8")).toBe(
-                "https://github.com/a/b",
-            );
-
-            const timedOut = await copyToClipboard("slow", {
-                platform: "linux",
-                env: { DISPLAY: ":0" },
-                which: (bin) => (bin === "xsel" ? join(binDir, bin) : null),
-                timeoutMs: 100,
-            });
-            expect(timedOut).toBe(false);
-        } finally {
-            if (prevPath === undefined) {
-                delete process.env.PATH;
-            } else {
-                process.env.PATH = prevPath;
-            }
-            rmSync(binDir, { recursive: true, force: true });
-        }
     });
 });
 

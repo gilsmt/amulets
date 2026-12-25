@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createTestRenderer, ManualClock } from "@opentui/core/testing";
 import type { StarredRepo } from "../src/github.ts";
+import { formatPromptBar, formatStaticView } from "../src/ui/format.ts";
 import { mountUI } from "../src/ui/index.ts";
+import { createUIState } from "../src/ui/state.ts";
+import { buildThemePalette } from "../src/ui/theme.ts";
 
 const flushAsync = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -1967,6 +1970,111 @@ describe("amulets TUI", () => {
 
             expect(ui.getState().mode).toBe("browse");
             expect(setup.captureCharFrame()).not.toContain("Delete org-0");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("attaches OSC 8 links to Device Flow URL and prompt bar GitHub action", () => {
+        const theme = buildThemePalette(undefined, {});
+        const repos = makeRepos(1);
+        const state = createUIState(
+            {
+                cloneDir: "/tmp/amulets-ui-test",
+                protocol: "https",
+                shallow: false,
+            },
+            { token: "t", login: "octocat", source: "env" },
+            repos,
+            new Map(),
+        );
+
+        const unclonedPrompt = formatPromptBar(state, 100, "zed", theme);
+        const unclonedGithubChunk =
+            typeof unclonedPrompt.status === "string"
+                ? undefined
+                : unclonedPrompt.status.chunks.find((c) =>
+                      c.text.includes("[o] github"),
+                  );
+        expect(unclonedGithubChunk?.link?.url).toBe(
+            "https://github.com/org-0/repo-0",
+        );
+
+        state.localRepos.set(
+            "org-0/repo-0",
+            "/tmp/amulets-ui-test/org-0/repo-0",
+        );
+        const localPrompt = formatPromptBar(state, 100, "zed", theme);
+        const localGithubChunk =
+            typeof localPrompt.status === "string"
+                ? undefined
+                : localPrompt.status.chunks.find((c) =>
+                      c.text.includes("[o] github"),
+                  );
+        expect(localGithubChunk?.link?.url).toBe(
+            "https://github.com/org-0/repo-0",
+        );
+
+        state.mode = {
+            kind: "auth-device",
+            device: {
+                deviceCode: "dev-code",
+                userCode: "ABCD-1234",
+                verificationUri: "https://github.com/login/device",
+                expiresIn: 900,
+                interval: 5,
+            },
+        };
+        const lines = formatStaticView(state, theme) ?? [];
+        const uriChunk = lines
+            .flatMap((line) => (typeof line === "string" ? [] : line.chunks))
+            .find((c) => c.text === "https://github.com/login/device");
+        expect(uriChunk?.link?.url).toBe("https://github.com/login/device");
+    });
+
+    test("default clipboard wiring routes remote sessions through OpenTUI OSC 52 and disposes cleanly", async () => {
+        const setup = await createTestRenderer({ width: 100, height: 12 });
+        const oscCalls: string[] = [];
+        if (setup.renderer.capabilities) {
+            setup.renderer.capabilities.remote = true;
+            setup.renderer.capabilities.osc52_support = "supported";
+        }
+        setup.renderer.copyToClipboardOSC52 = (text: string) => {
+            oscCalls.push(text);
+            return true;
+        };
+
+        try {
+            mountUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "test-token",
+                    login: "octocat",
+                    source: "env",
+                },
+                initialRepos: makeRepos(1),
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("y");
+            await flushAsync();
+            await setup.renderOnce();
+
+            expect(oscCalls).toEqual(["https://github.com/org-0/repo-0"]);
+            expect(setup.captureCharFrame()).toContain(
+                "Copied https://github.com/org-0/repo-0",
+            );
         } finally {
             await setup.dispose();
         }

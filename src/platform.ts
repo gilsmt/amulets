@@ -14,7 +14,6 @@ export interface TerminalHooks {
     resume?: () => Promise<void>;
 }
 
-const CLIPBOARD_TIMEOUT_MS = 2_000;
 const MACOS_APP_BUNDLE_RE = /(?:^|[\\/])([^\\/]+)\.app[\\/]Contents[\\/]/i;
 const OPEN_APP_FLAG_RE = /^-[^-]*a$/;
 const APP_SUFFIX_RE = /\.app$/i;
@@ -73,12 +72,6 @@ interface DetectEditorOptions {
     env?: Record<string, string | undefined>;
     which?: (bin: string) => string | null;
     pathExists?: (path: string) => boolean;
-    platform?: NodeJS.Platform;
-}
-
-interface ClipboardCommandOptions {
-    env?: Record<string, string | undefined>;
-    which?: (bin: string) => string | null;
     platform?: NodeJS.Platform;
 }
 
@@ -308,72 +301,4 @@ export async function openInBrowser(
         stderr: "ignore",
     });
     proc.unref();
-}
-
-export function buildClipboardCommands(
-    options: ClipboardCommandOptions = {},
-): string[][] {
-    const env = options.env ?? process.env;
-    const which = options.which ?? ((bin) => Bun.which(bin));
-    const platform = options.platform ?? process.platform;
-
-    if (platform === "darwin") {
-        return which("pbcopy") ? [["pbcopy"]] : [];
-    }
-    if (platform === "win32") {
-        return which("clip") ? [["clip"]] : [];
-    }
-    const commands: string[][] = [];
-    if (env.WAYLAND_DISPLAY && which("wl-copy")) {
-        commands.push(["wl-copy"]);
-    }
-    if (env.DISPLAY) {
-        if (which("xclip")) commands.push(["xclip", "-selection", "clipboard"]);
-        if (which("xsel")) commands.push(["xsel", "--clipboard", "--input"]);
-    }
-    return commands;
-}
-
-export function buildClipboardCommand(
-    options: ClipboardCommandOptions = {},
-): string[] | null {
-    return buildClipboardCommands(options)[0] ?? null;
-}
-
-export async function copyToClipboard(
-    text: string,
-    options?: ClipboardCommandOptions & { timeoutMs?: number },
-): Promise<boolean> {
-    const commands = buildClipboardCommands(options);
-    if (commands.length === 0) return false;
-    const payload = new TextEncoder().encode(text);
-    const timeoutMs = options?.timeoutMs ?? CLIPBOARD_TIMEOUT_MS;
-
-    for (const argv of commands) {
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        try {
-            const proc = Bun.spawn(argv, {
-                stdin: payload,
-                stdout: "ignore",
-                stderr: "ignore",
-                env: process.env,
-            });
-            let timedOut = false;
-            timer = setTimeout(() => {
-                timedOut = true;
-                try {
-                    proc.kill("SIGKILL");
-                } catch {
-                    // Process already exited.
-                }
-            }, timeoutMs);
-            const code = await proc.exited;
-            if (!timedOut && code === 0) return true;
-        } catch {
-            // Try the next clipboard backend if available.
-        } finally {
-            if (timer !== null) clearTimeout(timer);
-        }
-    }
-    return false;
 }
