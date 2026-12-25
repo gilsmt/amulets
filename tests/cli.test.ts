@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { runCli, type CliDeps } from "../src/cli.ts";
-import type { AppConfig, HistoryEntry, StarredRepo } from "../src/types.ts";
+import type { HistoryEntry } from "../src/history.ts";
+import type { AppConfig, StarredRepo } from "../src/types.ts";
 
 function makeRepo(
     owner: string,

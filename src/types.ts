@@ -44,12 +44,3 @@ export interface DeviceCode {
     readonly expiresIn: number;
     readonly interval: number;
 }
-
-export type HistoryAction = "cloned" | "opened" | "browser" | "deleted";
-
-export interface HistoryEntry {
-    readonly repo: string;
-    readonly action: HistoryAction;
-    readonly at: string;
-    readonly path?: string;
-}

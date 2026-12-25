@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
-import { formatShortPath, getHistoryPath, writeTextAtomic } from "./config.ts";
-import type { HistoryAction, HistoryEntry } from "./types.ts";
+import { join } from "node:path";
+import { formatShortPath, getXdgDir, writeTextAtomic } from "./fs.ts";
+
+export type HistoryAction = "cloned" | "opened" | "browser" | "deleted";
+
+export interface HistoryEntry {
+    readonly repo: string;
+    readonly action: HistoryAction;
+    readonly at: string;
+    readonly path?: string;
+}
 
 export const MAX_HISTORY_ENTRIES = 100;
 
@@ -33,6 +42,10 @@ function parseHistoryEntry(item: unknown): HistoryEntry | null {
     return typeof path === "string"
         ? { repo, action: validAction, at, path }
         : { repo, action: validAction, at };
+}
+
+export function getHistoryPath(): string {
+    return join(getXdgDir("XDG_STATE_HOME", ".local/state"), "history.json");
 }
 
 export function loadHistory(): HistoryEntry[] {

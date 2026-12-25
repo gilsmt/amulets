@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
-import { getSessionCachePath, writeTextAtomic } from "./config.ts";
+import { getSessionCachePath } from "./config.ts";
+import { writeTextAtomic } from "./fs.ts";
 import { fetchGitHubJson } from "./github.ts";
 import type { AuthSession, AuthSource, DeviceCode } from "./types.ts";
 

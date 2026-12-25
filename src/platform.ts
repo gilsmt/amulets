@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, sep } from "node:path";
-import { expandPath } from "./config.ts";
+import { expandPath } from "./fs.ts";
 
 export interface EditorCommand {
     readonly cmd: string;
@@ -9,28 +9,12 @@ export interface EditorCommand {
     readonly isTerminal: boolean;
 }
 
-interface DetectEditorOptions {
-    env?: Record<string, string | undefined>;
-    which?: (bin: string) => string | null;
-    pathExists?: (path: string) => boolean;
-    platform?: NodeJS.Platform;
-}
-
 export interface TerminalHooks {
     suspend?: () => Promise<void>;
     resume?: () => Promise<void>;
 }
 
-let terminalHandoffTail: Promise<void> = Promise.resolve();
-
-function withTerminalHandoffLock<T>(task: () => Promise<T>): Promise<T> {
-    const run = terminalHandoffTail.then(task, task);
-    terminalHandoffTail = run.then(
-        () => undefined,
-        () => undefined,
-    );
-    return run;
-}
+const CLIPBOARD_TIMEOUT_MS = 2_000;
 
 const TERMINAL_EDITORS = new Set([
     "nvim",
@@ -73,6 +57,30 @@ const FALLBACK_EDITORS: ReadonlyArray<{
     { cli: "nano", label: "nano" },
     { cli: "hx", label: "hx" },
 ];
+
+interface DetectEditorOptions {
+    env?: Record<string, string | undefined>;
+    which?: (bin: string) => string | null;
+    pathExists?: (path: string) => boolean;
+    platform?: NodeJS.Platform;
+}
+
+interface ClipboardCommandOptions {
+    env?: Record<string, string | undefined>;
+    which?: (bin: string) => string | null;
+    platform?: NodeJS.Platform;
+}
+
+let terminalHandoffTail: Promise<void> = Promise.resolve();
+
+function withTerminalHandoffLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = terminalHandoffTail.then(task, task);
+    terminalHandoffTail = run.then(
+        () => undefined,
+        () => undefined,
+    );
+    return run;
+}
 
 function tokenizeCommand(raw: string): string[] {
     const tokens: string[] = [];
@@ -119,6 +127,17 @@ function tokenizeCommand(raw: string): string[] {
     return tokens;
 }
 
+function isCommandAvailable(
+    cmd: string,
+    which: (bin: string) => string | null,
+    pathExists: (path: string) => boolean,
+): boolean {
+    if (isAbsolute(cmd) || cmd.includes("/") || cmd.includes(sep)) {
+        return pathExists(cmd);
+    }
+    return which(cmd) !== null;
+}
+
 export function parseEditorCommand(raw: string): EditorCommand | null {
     const [rawCmd, ...args] = tokenizeCommand(raw.trim());
     if (!rawCmd) return null;
@@ -132,17 +151,6 @@ export function parseEditorCommand(raw: string): EditorCommand | null {
         ((label === "emacs" || label === "emacsclient") &&
             (args.includes("-nw") || args.includes("--tty")));
     return { cmd, args, label, isTerminal };
-}
-
-function isCommandAvailable(
-    cmd: string,
-    which: (bin: string) => string | null,
-    pathExists: (path: string) => boolean,
-): boolean {
-    if (isAbsolute(cmd) || cmd.includes("/") || cmd.includes(sep)) {
-        return pathExists(cmd);
-    }
-    return which(cmd) !== null;
 }
 
 export function detectEditor(
@@ -268,14 +276,6 @@ export async function openInBrowser(
     proc.unref();
 }
 
-const CLIPBOARD_TIMEOUT_MS = 2_000;
-
-interface ClipboardCommandOptions {
-    env?: Record<string, string | undefined>;
-    which?: (bin: string) => string | null;
-    platform?: NodeJS.Platform;
-}
-
 export function buildClipboardCommands(
     options: ClipboardCommandOptions = {},
 ): string[][] {
@@ -306,7 +306,7 @@ export function buildClipboardCommand(
     return buildClipboardCommands(options)[0] ?? null;
 }
 
-export async function copyToSystemClipboard(
+export async function copyToClipboard(
     text: string,
     options?: ClipboardCommandOptions & { timeoutMs?: number },
 ): Promise<boolean> {

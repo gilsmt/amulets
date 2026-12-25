@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { getHistoryPath } from "../src/config.ts";
 import {
     formatHistoryLine,
+    getHistoryPath,
     loadHistory,
     MAX_HISTORY_ENTRIES,
     recordHistory,

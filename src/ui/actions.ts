@@ -9,7 +9,8 @@ import {
     resolveClientId,
 } from "../auth.ts";
 import { loadStarCache, saveStarCache } from "../cache.ts";
-import { expandPath, formatShortPath, saveConfig } from "../config.ts";
+import { saveConfig } from "../config.ts";
+import { expandPath, formatShortPath } from "../fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
@@ -20,21 +21,16 @@ import {
     safeRepoTargetPath,
 } from "../git.ts";
 import { fetchAllStarredRepos, getRepoWebUrl } from "../github.ts";
-import { recordHistory } from "../history.ts";
+import { recordHistory, type HistoryAction } from "../history.ts";
 import {
-    copyToSystemClipboard,
+    copyToClipboard,
     detectEditor,
     openInBrowser,
     openInEditor,
     type EditorCommand,
     type TerminalHooks,
-} from "../system.ts";
-import type {
-    AppConfig,
-    AuthSession,
-    HistoryAction,
-    StarredRepo,
-} from "../types.ts";
+} from "../platform.ts";
+import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import {
     clampSelection,
     getSelectedRepo,
@@ -88,7 +84,7 @@ export const defaultDeps: AmuletsDeps = {
     detectEditor: () => detectEditor(),
     openInEditor,
     openInBrowser,
-    copyToClipboard: copyToSystemClipboard,
+    copyToClipboard,
     recordHistory,
 };
 

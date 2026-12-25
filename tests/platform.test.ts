@@ -8,15 +8,15 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getRepoWebUrl } from "../src/github.ts";
 import {
     buildBrowserCommand,
     buildClipboardCommand,
     buildClipboardCommands,
-    copyToSystemClipboard,
+    copyToClipboard,
     detectEditor,
     parseEditorCommand,
-} from "../src/system.ts";
+} from "../src/platform.ts";
+import { getRepoWebUrl } from "../src/github.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
 describe("editor detection", () => {
@@ -211,7 +211,7 @@ describe("clipboard command builder", () => {
 
             process.env.PATH = `${binDir}:${prevPath ?? ""}`;
 
-            const ok = await copyToSystemClipboard("https://github.com/a/b", {
+            const ok = await copyToClipboard("https://github.com/a/b", {
                 platform: "linux",
                 env: { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
                 which: (bin) =>
@@ -225,7 +225,7 @@ describe("clipboard command builder", () => {
                 "https://github.com/a/b",
             );
 
-            const timedOut = await copyToSystemClipboard("slow", {
+            const timedOut = await copyToClipboard("slow", {
                 platform: "linux",
                 env: { DISPLAY: ":0" },
                 which: (bin) => (bin === "xsel" ? join(binDir, bin) : null),

@@ -13,9 +13,9 @@ import {
     type PasteEvent,
     type TerminalColors,
 } from "@opentui/core";
-import { formatShortPath } from "../config.ts";
+import { formatShortPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
-import { copyToSystemClipboard } from "../system.ts";
+import { copyToClipboard } from "../platform.ts";
 import type { AppConfig, AuthSession, StarredRepo } from "../types.ts";
 import { createUIActions, defaultDeps, type AmuletsDeps } from "./actions.ts";
 import {
@@ -91,7 +91,7 @@ export function mountAmuletsUI(
 ) {
     const defaultCopyToClipboard = async (text: string): Promise<boolean> => {
         const oscCopied = renderer.copyToClipboardOSC52(text);
-        const osCopied = await copyToSystemClipboard(text);
+        const osCopied = await copyToClipboard(text);
         return osCopied || oscCopied;
     };
     const deps: AmuletsDeps = options.deps

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { getCachePath, writeTextAtomic } from "./config.ts";
+import { getCachePath } from "./config.ts";
+import { writeTextAtomic } from "./fs.ts";
 import { isSafeGitUrl, parseGitHubSlugFromRemoteUrl } from "./git.ts";
 import { isValidGitHubRepo } from "./github.ts";
 import type { StarCache, StarredRepo } from "./types.ts";

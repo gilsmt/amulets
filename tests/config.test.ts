@@ -13,9 +13,9 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CACHE_TTL_MS, isCacheFresh, loadStarCache } from "../src/cache.ts";
-import { expandPath, getCacheDir, getCachePath } from "../src/config.ts";
+import { getCachePath } from "../src/config.ts";
+import { assertContainedPath, expandPath, getCacheDir } from "../src/fs.ts";
 import {
-    assertContainedPath,
     cloneRepo,
     deleteLocalRepo,
     discoverLocalRepos,

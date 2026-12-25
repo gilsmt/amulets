@@ -13,8 +13,8 @@ import {
     type Stats,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { expandPath } from "./config.ts";
+import { dirname, join, resolve } from "node:path";
+import { assertContainedPath, expandPath } from "./fs.ts";
 import type { AppConfig, StarredRepo } from "./types.ts";
 
 const GITHUB_HTTPS_RE =
@@ -73,20 +73,6 @@ export function isSafeGitUrl(url: string): boolean {
         }
     }
     return false;
-}
-
-export function assertContainedPath(baseDir: string, targetPath: string): void {
-    const base = expandPath(baseDir);
-    const target = resolve(targetPath);
-    const rel = relative(base, target);
-    if (
-        rel.length === 0 ||
-        isAbsolute(rel) ||
-        rel === ".." ||
-        rel.startsWith(`..${sep}`)
-    ) {
-        throw new Error(`Refusing path outside clone directory: ${target}`);
-    }
 }
 
 export function getRepoTargetPath(

@@ -1,5 +1,5 @@
 import { bold, dim, fg, t, type StyledText } from "@opentui/core";
-import { formatShortPath } from "../config.ts";
+import { formatShortPath } from "../fs.ts";
 import { safeRepoTargetPath } from "../git.ts";
 import type { StarredRepo } from "../types.ts";
 import type { UIState } from "./state.ts";

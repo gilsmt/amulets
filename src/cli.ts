@@ -10,13 +10,9 @@ import {
     resolveClientId,
 } from "./auth.ts";
 import { isCacheFresh, loadStarCache, saveStarCache } from "./cache.ts";
-import {
-    expandPath,
-    formatShortPath,
-    loadConfig,
-    saveConfig,
-} from "./config.ts";
+import { loadConfig, saveConfig } from "./config.ts";
 import { filterRepos } from "./filter.ts";
+import { expandPath, formatShortPath } from "./fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,

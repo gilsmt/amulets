@@ -13,7 +13,7 @@ import {
     parseGitHubSlugFromRemoteUrl,
 } from "../src/git.ts";
 import { loadHistory, recordHistory } from "../src/history.ts";
-import { parseEditorCommand } from "../src/system.ts";
+import { parseEditorCommand } from "../src/platform.ts";
 import type { StarredRepo } from "../src/types.ts";
 import { formatRow } from "../src/ui/format.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
