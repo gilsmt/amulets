@@ -110,12 +110,12 @@ Measured on Apple M3 (macOS arm64) with the standalone AOT-compiled binary (repr
 
 | Metric                                 | Result                                           |
 | -------------------------------------- | ------------------------------------------------ |
-| CLI startup (`amulets --version`, p50) | ~9.5 ms                                          |
+| CLI startup (`amulets --version`, p50) | ~8.1 ms                                          |
 | Interactive TUI first frame (p50)      | ~27 ms                                           |
-| Peak memory footprint (TUI)            | ~24 MiB                                          |
+| Peak memory footprint (TUI)            | ~23 MiB                                          |
 | Filter 5,000 starred repositories      | ~0.1–0.3 ms                                      |
 | Load 5,000-repo local star cache       | ~3.6 ms                                          |
-| Format 50 visible rows (120 cols)      | ~24 µs (ASCII) / ~195 µs (emoji)                 |
+| Format 50 visible rows (120 cols)      | ~20 µs (ASCII) / ~229 µs (emoji)                 |
 | Download size (`.tar.gz`)              | 23.3 MiB (macOS arm64) / 25–33 MiB (x64 & Linux) |
 
 ## License
