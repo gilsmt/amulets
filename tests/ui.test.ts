@@ -1683,4 +1683,276 @@ describe("amulets TUI", () => {
             await setup.dispose();
         }
     });
+
+    test("ignores stale openAuthMenu gh checks when auth menu is reopened", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 80,
+            height: 14,
+            clock,
+        });
+        const resolvers: Array<(token: string | null) => void> = [];
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: null,
+                initialRepos: [],
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: () =>
+                        new Promise<string | null>((resolve) => {
+                            resolvers.push(resolve);
+                        }),
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            // Open auth menu #1, close it, then reopen auth menu #2 while #1 is still pending.
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            setup.mockInput.pressEscape();
+            clock.advance(60);
+            await setup.renderOnce();
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            expect(resolvers.length).toBe(2);
+
+            // Stale #1 resolves with null; menu #2 must keep showing "checking gh…".
+            resolvers[0]?.(null);
+            await flushAsync();
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain("checking gh…");
+
+            // Active #2 resolves with a token; menu #2 updates cleanly.
+            resolvers[1]?.("gho_valid_token");
+            await flushAsync();
+            await setup.renderOnce();
+            expect(setup.captureCharFrame()).toContain("gh detected");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("rolls back orphaned keychain token if PAT save finishes after cancel while signed out", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 80,
+            height: 14,
+            clock,
+        });
+        let finishSave!: () => void;
+        let keychainToken: string | null = null;
+        let deleteCalls = 0;
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: null,
+                initialRepos: [],
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    authenticateAndSaveToken: async (rawToken) => {
+                        await new Promise<void>((resolve) => {
+                            finishSave = resolve;
+                        });
+                        keychainToken = rawToken.trim();
+                        return {
+                            token: rawToken.trim(),
+                            login: "octocat",
+                            source: "keychain",
+                        };
+                    },
+                    deleteKeychainToken: async () => {
+                        deleteCalls += 1;
+                        keychainToken = null;
+                        return true;
+                    },
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            setup.mockInput.pressKey("t");
+            await setup.renderOnce();
+            await setup.mockInput.typeText("ghp_cancelled_mid_save");
+            setup.mockInput.pressEnter();
+            await flushAsync();
+
+            // Cancel pending auth via auth menu Esc while keychain write is in flight.
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            setup.mockInput.pressEscape();
+            clock.advance(60);
+            await setup.renderOnce();
+
+            finishSave();
+            await flushAsync();
+            await setup.renderOnce();
+
+            expect(deleteCalls).toBe(1);
+            expect(keychainToken).toBeNull();
+            expect(setup.captureCharFrame()).not.toContain("@octocat");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("signOut aborts in-flight pull and blocks stale progress or status updates", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 100,
+            height: 12,
+            clock,
+        });
+        const repos = makeRepos(2);
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+        ]);
+        let pullSignal: AbortSignal | undefined;
+        let emitProgress: ((line: string) => void) | undefined;
+        let resolvePull!: (res: "updated" | "up-to-date") => void;
+
+        try {
+            mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "tok-alice",
+                    login: "alice",
+                    source: "keychain",
+                },
+                initialRepos: repos,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    deleteKeychainToken: async () => true,
+                    pullLocalRepo: async (
+                        _dir,
+                        _target,
+                        onProgress,
+                        _token,
+                        signal,
+                    ) => {
+                        pullSignal = signal;
+                        emitProgress = onProgress;
+                        return new Promise<"updated" | "up-to-date">(
+                            (resolve) => {
+                                resolvePull = resolve;
+                            },
+                        );
+                    },
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            setup.mockInput.pressKey("u");
+            await flushAsync();
+            expect(pullSignal?.aborted).toBe(false);
+
+            // Sign out while pull is running.
+            setup.mockInput.pressKey("a");
+            await setup.renderOnce();
+            setup.mockInput.pressKey("x");
+            await flushAsync();
+            await setup.renderOnce();
+
+            expect(pullSignal?.aborted).toBe(true);
+            emitProgress?.("Receiving objects: 50%");
+            resolvePull("updated");
+            await flushAsync();
+            await setup.renderOnce();
+
+            const frame = setup.captureCharFrame();
+            expect(frame).toContain("Signed out");
+            expect(frame).not.toContain("Updated org-0/repo-0");
+            expect(frame).not.toContain("Receiving objects");
+        } finally {
+            await setup.dispose();
+        }
+    });
+
+    test("background sync dismisses confirm-delete if the repo is no longer starred", async () => {
+        const clock = new ManualClock();
+        const setup = await createTestRenderer({
+            width: 100,
+            height: 12,
+            clock,
+        });
+        const repos = makeRepos(2);
+        const local = new Map<string, string>([
+            ["org-0/repo-0", "/tmp/amulets-ui-test/org-0/repo-0"],
+        ]);
+        let finishSync!: (res: {
+            repos: StarredRepo[];
+            totalCount: number;
+        }) => void;
+
+        try {
+            const ui = mountAmuletsUI(setup.renderer, {
+                config: {
+                    cloneDir: "/tmp/amulets-ui-test",
+                    protocol: "https",
+                    shallow: false,
+                },
+                initialSession: {
+                    token: "tok-alice",
+                    login: "alice",
+                    source: "env",
+                },
+                initialRepos: repos,
+                refreshOnStart: true,
+                deps: {
+                    discoverLocalRepos: () => new Map(local),
+                    fetchStars: () =>
+                        new Promise((resolve) => {
+                            finishSync = resolve;
+                        }),
+                    saveStarCache: () => {},
+                    saveConfig: () => {},
+                    readGhToken: async () => null,
+                    recordHistory: () => [],
+                },
+            });
+
+            await setup.renderOnce();
+            // Enter confirm-delete for org-0/repo-0 while startup warm sync is in flight.
+            setup.mockInput.pressEnter();
+            await flushAsync();
+            await setup.renderOnce();
+            expect(ui.getState().mode).toBe("confirm-delete");
+
+            // Sync finishes with org-0/repo-0 unstarred.
+            finishSync({ repos: [repos[1]!], totalCount: 1 });
+            await flushAsync();
+            await setup.renderOnce();
+
+            expect(ui.getState().mode).toBe("browse");
+            expect(setup.captureCharFrame()).not.toContain("Delete org-0");
+        } finally {
+            await setup.dispose();
+        }
+    });
 });

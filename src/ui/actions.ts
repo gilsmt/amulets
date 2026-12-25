@@ -110,6 +110,7 @@ function errorMessage(err: unknown): string {
 export function createUIActions(ctx: ActionsContext) {
     const { state, deps } = ctx;
     let authAbort: AbortController | null = null;
+    let sessionEpoch = 0;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
     let terminalHandoffActive = false;
     const activeGitOps = new Set<AbortController>();
@@ -143,6 +144,37 @@ export function createUIActions(ctx: ActionsContext) {
     function cancelSync(): void {
         state.sync?.controller.abort();
         state.sync = null;
+    }
+
+    function cancelGitOps(): void {
+        for (const controller of activeGitOps) {
+            controller.abort();
+        }
+        activeGitOps.clear();
+    }
+
+    function resetSessionOps(): void {
+        sessionEpoch += 1;
+        cancelSync();
+        cancelGitOps();
+    }
+
+    function isSessionStale(epoch: number, signal?: AbortSignal): boolean {
+        return (
+            state.destroyed ||
+            sessionEpoch !== epoch ||
+            Boolean(signal?.aborted)
+        );
+    }
+
+    function dismissStaleDeleteConfirm(): void {
+        if (
+            state.mode.kind === "confirm-delete" &&
+            state.localRepos.get(state.mode.repo.fullName) !==
+                state.mode.targetPath
+        ) {
+            ctx.setMode({ kind: "browse" });
+        }
     }
 
     function cancelPendingAuth(): void {
@@ -191,7 +223,7 @@ export function createUIActions(ctx: ActionsContext) {
     }
 
     function applyAuthSession(nextSession: AuthSession, message: string): void {
-        cancelSync();
+        resetSessionOps();
         state.session = nextSession;
         const cached = deps.loadStarCache(nextSession.login);
         const nextRepos: StarredRepo[] = [];
@@ -217,14 +249,14 @@ export function createUIActions(ctx: ActionsContext) {
         cancelSync();
 
         const activeSession = state.session;
+        const opEpoch = sessionEpoch;
         const controller = new AbortController();
         const syncState = { controller, progress: "0" };
         state.sync = syncState;
         ctx.render();
 
         const isSyncStale = () =>
-            state.destroyed ||
-            controller.signal.aborted ||
+            isSessionStale(opEpoch, controller.signal) ||
             state.session?.login !== activeSession.login;
 
         // Keep cached rows visible during warm sync so partial pages do not shrink the list.
@@ -293,6 +325,7 @@ export function createUIActions(ctx: ActionsContext) {
             );
             const listHeight = ctx.getListHeight();
             recomputeFilter(state, listHeight, true);
+            dismissStaleDeleteConfirm();
             if (prevSelectedFullName) {
                 const keptIdx = state.filteredIndices.findIndex(
                     (repoIdx) =>
@@ -386,6 +419,7 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
+        const opEpoch = sessionEpoch;
         const cloneController = new AbortController();
         activeGitOps.add(cloneController);
         state.busyRepos.add(repo.fullName);
@@ -402,7 +436,7 @@ export function createUIActions(ctx: ActionsContext) {
                     clientId: state.config.clientId,
                 },
                 (line) => {
-                    if (state.destroyed) return;
+                    if (isSessionStale(opEpoch, cloneController.signal)) return;
                     const now = Number(performance.now());
                     if (now - lastProgressAt < 40) return;
                     lastProgressAt = now;
@@ -415,7 +449,7 @@ export function createUIActions(ctx: ActionsContext) {
                 state.session?.token,
                 cloneController.signal,
             );
-            if (state.destroyed) return;
+            if (isSessionStale(opEpoch, cloneController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             if (
                 state.config.cloneDir === cloneDirSnapshot &&
@@ -432,7 +466,7 @@ export function createUIActions(ctx: ActionsContext) {
                 "ok",
             );
         } catch (err) {
-            if (state.destroyed) return;
+            if (isSessionStale(opEpoch, cloneController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(
                 `Clone failed (${repo.fullName}): ${errorMessage(err)}`,
@@ -463,6 +497,7 @@ export function createUIActions(ctx: ActionsContext) {
         if (state.localOnly) {
             recomputeFilter(state, ctx.getListHeight(), true);
         }
+        dismissStaleDeleteConfirm();
     }
 
     async function pullSelected(): Promise<void> {
@@ -482,6 +517,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
 
         const cloneDirSnapshot = state.config.cloneDir;
+        const opEpoch = sessionEpoch;
         const pullController = new AbortController();
         activeGitOps.add(pullController);
         state.busyRepos.add(repo.fullName);
@@ -493,7 +529,7 @@ export function createUIActions(ctx: ActionsContext) {
                 cloneDirSnapshot,
                 localPath,
                 (line) => {
-                    if (state.destroyed) return;
+                    if (isSessionStale(opEpoch, pullController.signal)) return;
                     const now = Number(performance.now());
                     if (now - lastProgressAt < 40) return;
                     lastProgressAt = now;
@@ -506,7 +542,7 @@ export function createUIActions(ctx: ActionsContext) {
                 state.session?.token,
                 pullController.signal,
             );
-            if (state.destroyed) return;
+            if (isSessionStale(opEpoch, pullController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(
                 outcome === "up-to-date"
@@ -515,7 +551,7 @@ export function createUIActions(ctx: ActionsContext) {
                 "ok",
             );
         } catch (err) {
-            if (state.destroyed) return;
+            if (isSessionStale(opEpoch, pullController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             const msg = errorMessage(err);
             if (msg.startsWith("Directory not found:")) {
@@ -541,6 +577,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
 
         const cloneDirSnapshot = state.config.cloneDir;
+        const opEpoch = sessionEpoch;
         state.busyRepos.add(repo.fullName);
         setStatus(`Deleting ${repo.fullName}…`, "warn");
         try {
@@ -549,17 +586,19 @@ export function createUIActions(ctx: ActionsContext) {
                 targetPath,
             );
             if (state.destroyed) return;
-            state.busyRepos.delete(repo.fullName);
             reconcileLocalRepo(repo, cloneDirSnapshot);
             recordInteraction(repo.fullName, "deleted", removed);
+            if (isSessionStale(opEpoch)) return;
+            state.busyRepos.delete(repo.fullName);
             setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
-            state.busyRepos.delete(repo.fullName);
             const msg = errorMessage(err);
             if (msg.startsWith("Directory not found:")) {
                 reconcileLocalRepo(repo, cloneDirSnapshot);
             }
+            if (isSessionStale(opEpoch)) return;
+            state.busyRepos.delete(repo.fullName);
             setStatus(`Delete failed: ${msg}`, "error");
         } finally {
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
@@ -596,12 +635,13 @@ export function createUIActions(ctx: ActionsContext) {
             if (terminalHandoffActive) return;
             terminalHandoffActive = true;
         }
+        const opEpoch = sessionEpoch;
         setStatus(`Opening ${repo.fullName} in ${editor.label}…`, "ok");
         void deps
             .openInEditor(localPath, editor, ctx.terminalHooks)
             .then(() => {
                 recordInteraction(repo.fullName, "opened", localPath);
-                if (!state.destroyed) {
+                if (!isSessionStale(opEpoch)) {
                     setStatus(
                         `Opened ${repo.fullName} in ${editor.label}.`,
                         "ok",
@@ -609,16 +649,16 @@ export function createUIActions(ctx: ActionsContext) {
                 }
             })
             .catch((err) => {
-                if (!state.destroyed) {
-                    const msg = errorMessage(err);
-                    if (msg.startsWith("Directory not found:")) {
-                        reconcileLocalRepo(repo, cloneDirSnapshot);
-                    }
-                    setStatus(
-                        `Failed to open ${editor.label}: ${msg}`,
-                        "error",
-                    );
+                if (state.destroyed) return;
+                const msg = errorMessage(err);
+                if (msg.startsWith("Directory not found:")) {
+                    reconcileLocalRepo(repo, cloneDirSnapshot);
                 }
+                if (isSessionStale(opEpoch)) {
+                    ctx.render();
+                    return;
+                }
+                setStatus(`Failed to open ${editor.label}: ${msg}`, "error");
             })
             .finally(() => {
                 if (editor.isTerminal) {
@@ -637,17 +677,18 @@ export function createUIActions(ctx: ActionsContext) {
             setStatus(errorMessage(err), "error");
             return;
         }
+        const opEpoch = sessionEpoch;
         setStatus(`Opening ${repo.fullName} on GitHub…`, "ok");
         void deps
             .openInBrowser(url)
             .then(() => {
                 recordInteraction(repo.fullName, "browser");
-                if (!state.destroyed) {
+                if (!isSessionStale(opEpoch)) {
                     setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
                 }
             })
             .catch((err) => {
-                if (!state.destroyed) {
+                if (!isSessionStale(opEpoch)) {
                     setStatus(
                         `Failed to open browser: ${errorMessage(err)}`,
                         "error",
@@ -674,10 +715,11 @@ export function createUIActions(ctx: ActionsContext) {
                 return;
             }
         }
+        const opEpoch = sessionEpoch;
         void deps
             .copyToClipboard(target)
             .then((copied) => {
-                if (!state.destroyed) {
+                if (!isSessionStale(opEpoch)) {
                     setStatus(
                         copied
                             ? `Copied ${display}`
@@ -687,7 +729,7 @@ export function createUIActions(ctx: ActionsContext) {
                 }
             })
             .catch((err) => {
-                if (!state.destroyed) {
+                if (!isSessionStale(opEpoch)) {
                     setStatus(`Failed to copy: ${errorMessage(err)}`, "error");
                 }
             });
@@ -696,14 +738,15 @@ export function createUIActions(ctx: ActionsContext) {
     async function openAuthMenu(): Promise<void> {
         const hasClientId =
             deps.resolveClientId(state.config.clientId) !== null;
-        ctx.setMode({
+        const authMode: UIMode = {
             kind: "auth",
             ghToken: null,
             hasClientId,
             checkingGh: true,
-        });
+        };
+        ctx.setMode(authMode);
         const ghToken = await deps.readGhToken();
-        if (state.destroyed || state.mode.kind !== "auth") return;
+        if (state.destroyed || state.mode !== authMode) return;
         ctx.setMode({
             kind: "auth",
             ghToken,
@@ -756,11 +799,21 @@ export function createUIActions(ctx: ActionsContext) {
         controller: AbortController,
         message: (login: string) => string,
     ): Promise<void> {
-        const session = await enqueueKeychainOp(() => {
+        const session = await enqueueKeychainOp(async () => {
             if (isAuthStale(controller)) {
                 throw new Error("Authentication cancelled");
             }
-            return deps.authenticateAndSaveToken(token, controller.signal);
+            const saved = await deps.authenticateAndSaveToken(
+                token,
+                controller.signal,
+            );
+            if (isAuthStale(controller)) {
+                if (state.session?.source !== "keychain") {
+                    await deps.deleteKeychainToken().catch(() => {});
+                }
+                throw new Error("Authentication cancelled");
+            }
+            return saved;
         });
         if (isAuthStale(controller)) return;
         applyAuthSession(session, message(session.login));
@@ -832,7 +885,7 @@ export function createUIActions(ctx: ActionsContext) {
 
     function signOut(): void {
         const controller = beginAuthAttempt();
-        cancelSync();
+        resetSessionOps();
         const previousSource = state.session?.source;
         state.session = null;
         state.repos = [];
@@ -910,10 +963,7 @@ export function createUIActions(ctx: ActionsContext) {
     function abortAll(): void {
         cancelSync();
         cancelPendingAuth();
-        for (const controller of activeGitOps) {
-            controller.abort();
-        }
-        activeGitOps.clear();
+        cancelGitOps();
     }
 
     return {
