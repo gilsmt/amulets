@@ -33,13 +33,16 @@ export function loadConfig(): Config {
     };
 
     try {
-        const parsed: unknown = JSON.parse(
-            readFileSync(getConfigPath(), "utf8"),
-        );
-        if (typeof parsed !== "object" || parsed === null) return fallback;
-        const raw = parsed as Record<string, unknown>;
-        const rawCloneDir = raw.cloneDir;
-        const rawClientId = raw.clientId;
+        const raw: unknown = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+            return fallback;
+        }
+        const {
+            cloneDir: rawCloneDir,
+            protocol,
+            shallow,
+            clientId: rawClientId,
+        } = raw as Record<string, unknown>;
         let cloneDir = fallback.cloneDir;
         if (typeof rawCloneDir === "string" && rawCloneDir.trim().length > 0) {
             try {
@@ -50,8 +53,8 @@ export function loadConfig(): Config {
         }
         return {
             cloneDir,
-            protocol: raw.protocol === "ssh" ? "ssh" : "https",
-            shallow: raw.shallow === true,
+            protocol: protocol === "ssh" ? "ssh" : "https",
+            shallow: shallow === true,
             clientId:
                 typeof rawClientId === "string" && rawClientId.trim().length > 0
                     ? rawClientId.trim()

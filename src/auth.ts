@@ -89,17 +89,18 @@ function loadSessionCache(): { tokenHash: string; login: string } | null {
             readFileSync(getSessionCachePath(), "utf8"),
         );
         if (typeof raw !== "object" || raw === null) return null;
-        const record = raw as Record<string, unknown>;
+        const { version, tokenHash, login } = raw as Record<string, unknown>;
+
+        if (version !== 1) return null;
         if (
-            record.version !== 1 ||
-            typeof record.tokenHash !== "string" ||
-            record.tokenHash.length !== SHA256_HEX_LENGTH ||
-            typeof record.login !== "string" ||
-            record.login.length === 0
+            typeof tokenHash !== "string" ||
+            tokenHash.length !== SHA256_HEX_LENGTH
         ) {
             return null;
         }
-        return { tokenHash: record.tokenHash, login: record.login };
+        if (typeof login !== "string" || login.length === 0) return null;
+
+        return { tokenHash, login };
     } catch {
         return null;
     }

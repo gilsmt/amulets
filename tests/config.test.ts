@@ -371,7 +371,7 @@ describe("star cache", () => {
         ).toBe(false);
     });
 
-    test("loadStarCache drops entries missing required fields", () => {
+    test("loadStarCache drops malformed entries and deduplicates slugs", () => {
         const prevCacheHome = process.env.XDG_CACHE_HOME;
         const cacheHome = mkdtempSync(join(tmpdir(), "amulets-cache-"));
         process.env.XDG_CACHE_HOME = cacheHome;
@@ -387,17 +387,66 @@ describe("star cache", () => {
                     totalCount: 3,
                     repos: [
                         valid,
-                        { ...valid, diskUsageKb: undefined },
-                        { ...valid, diskUsageKb: -5 },
-                        { ...valid, isFork: "no" },
-                        { ...valid, cloneUrl: "file:///etc/passwd" },
+                        {
+                            ...valid,
+                            fullName: "Acme/Widget",
+                            description: "duplicate",
+                        },
+                        {
+                            ...makeRepo("acme", "missing-size"),
+                            diskUsageKb: undefined,
+                        },
+                        {
+                            ...makeRepo("acme", "negative-size"),
+                            diskUsageKb: -5,
+                        },
+                        {
+                            ...makeRepo("acme", "negative-stars"),
+                            stars: -1,
+                        },
+                        { ...makeRepo("acme", "bad-fork"), isFork: "no" },
+                        {
+                            ...makeRepo("acme", "bad-url"),
+                            cloneUrl: "file:///etc/passwd",
+                        },
                     ],
                 }),
                 "utf8",
             );
 
             const cache = loadStarCache("octocat");
-            expect(cache?.repos).toEqual([valid, valid]);
+            expect(cache?.repos).toEqual([valid]);
+
+            writeFileSync(
+                getStarCachePath("octocat"),
+                JSON.stringify({
+                    version: 1,
+                    login: "octocat",
+                    fetchedAt: "2026-12-19T18:00:00Z",
+                    totalCount: 1,
+                    repos: [
+                        {
+                            ...makeRepo("acme", "missing-size"),
+                            diskUsageKb: undefined,
+                        },
+                    ],
+                }),
+                "utf8",
+            );
+            expect(loadStarCache("octocat")).toBeNull();
+
+            writeFileSync(
+                getStarCachePath("octocat"),
+                JSON.stringify({
+                    version: 1,
+                    login: "octocat",
+                    fetchedAt: "2026-12-19T18:00:00Z",
+                    totalCount: 0,
+                    repos: [],
+                }),
+                "utf8",
+            );
+            expect(loadStarCache("octocat")?.repos).toEqual([]);
         } finally {
             if (prevCacheHome === undefined) {
                 delete process.env.XDG_CACHE_HOME;

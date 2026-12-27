@@ -132,37 +132,29 @@ interface FetchStarredReposOptions {
 
 function parseStarredRepo(item: unknown): StarredRepo | null {
     if (typeof item !== "object" || item === null) return null;
-    const record = item as Record<string, unknown>;
-    const fullName = record.fullName;
-    const owner = record.owner;
-    const name = record.name;
-    const description = record.description;
-    const language = record.language;
-    const stars = record.stars;
-    const rawDiskUsageKb = record.diskUsageKb;
-    const isPrivate = record.isPrivate;
-    const isFork = record.isFork;
-    const isArchived = record.isArchived;
-    const pushedAt = record.pushedAt;
-    const starredAt = record.starredAt;
-    const cloneUrl = record.cloneUrl;
-    const sshUrl = record.sshUrl;
+    const {
+        fullName,
+        owner,
+        name,
+        description,
+        language,
+        stars,
+        diskUsageKb,
+        isPrivate,
+        isFork,
+        isArchived,
+        pushedAt,
+        starredAt,
+        cloneUrl,
+        sshUrl,
+    } = item as Record<string, unknown>;
+
     if (
         typeof fullName !== "string" ||
         typeof owner !== "string" ||
         typeof name !== "string" ||
         typeof description !== "string" ||
         typeof language !== "string" ||
-        typeof stars !== "number" ||
-        !Number.isFinite(stars) ||
-        (rawDiskUsageKb !== undefined &&
-            rawDiskUsageKb !== null &&
-            (typeof rawDiskUsageKb !== "number" ||
-                !Number.isFinite(rawDiskUsageKb) ||
-                rawDiskUsageKb < 0)) ||
-        typeof isPrivate !== "boolean" ||
-        typeof isFork !== "boolean" ||
-        typeof isArchived !== "boolean" ||
         typeof pushedAt !== "string" ||
         typeof starredAt !== "string" ||
         typeof cloneUrl !== "string" ||
@@ -170,21 +162,38 @@ function parseStarredRepo(item: unknown): StarredRepo | null {
     ) {
         return null;
     }
-    if (!isValidGitHubRepo(owner, name)) {
+    if (typeof stars !== "number" || !Number.isFinite(stars) || stars < 0) {
         return null;
     }
-    const expectedSlug = `${owner}/${name}`.toLowerCase();
     if (
-        fullName.toLowerCase() !== expectedSlug ||
-        !isSafeGitUrl(cloneUrl) ||
-        parseGitHubRepoSlug(cloneUrl) !== expectedSlug ||
-        !isSafeGitUrl(sshUrl) ||
-        parseGitHubRepoSlug(sshUrl) !== expectedSlug
+        typeof isPrivate !== "boolean" ||
+        typeof isFork !== "boolean" ||
+        typeof isArchived !== "boolean"
     ) {
         return null;
     }
-    const diskUsageKb =
-        typeof rawDiskUsageKb === "number" ? rawDiskUsageKb : null;
+    if (
+        diskUsageKb !== null &&
+        (typeof diskUsageKb !== "number" ||
+            !Number.isFinite(diskUsageKb) ||
+            diskUsageKb < 0)
+    ) {
+        return null;
+    }
+    if (!isValidGitHubRepo(owner, name)) return null;
+
+    const expectedSlug = `${owner}/${name}`.toLowerCase();
+    if (fullName.toLowerCase() !== expectedSlug) return null;
+    if (
+        !isSafeGitUrl(cloneUrl) ||
+        parseGitHubRepoSlug(cloneUrl) !== expectedSlug
+    ) {
+        return null;
+    }
+    if (!isSafeGitUrl(sshUrl) || parseGitHubRepoSlug(sshUrl) !== expectedSlug) {
+        return null;
+    }
+
     // Copy validated fields into an owned literal so AOT preserves StarredRepo layout.
     return {
         fullName,
@@ -333,38 +342,38 @@ export function isStarCacheFresh(
 }
 
 export function loadStarCache(login: string): StarCache | null {
+    let raw: unknown;
     try {
-        const raw: unknown = JSON.parse(
-            readFileSync(getStarCachePath(login), "utf8"),
-        );
-        if (typeof raw !== "object" || raw === null) return null;
-        const parsed = raw as Record<string, unknown>;
-        if (
-            parsed.version !== 1 ||
-            parsed.login !== login ||
-            !Array.isArray(parsed.repos)
-        ) {
-            return null;
-        }
-        const validRepos: StarredRepo[] = [];
-        for (const item of parsed.repos) {
-            const repo = parseStarredRepo(item);
-            if (repo) validRepos.push(repo);
-        }
-        return {
-            version: 1,
-            login,
-            fetchedAt:
-                typeof parsed.fetchedAt === "string" ? parsed.fetchedAt : "",
-            totalCount:
-                typeof parsed.totalCount === "number"
-                    ? parsed.totalCount
-                    : validRepos.length,
-            repos: validRepos,
-        };
+        raw = JSON.parse(readFileSync(getStarCachePath(login), "utf8"));
     } catch {
         return null;
     }
+    if (typeof raw !== "object" || raw === null) return null;
+
+    const data = raw as Record<string, unknown>;
+    if (data.version !== 1 || data.login !== login) return null;
+    if (!Array.isArray(data.repos)) return null;
+
+    const repos: StarredRepo[] = [];
+    const seen = new Set<string>();
+    for (const item of data.repos) {
+        const repo = parseStarredRepo(item);
+        if (!repo) continue;
+        const slug = repo.fullName.toLowerCase();
+        if (seen.has(slug)) continue;
+        seen.add(slug);
+        repos.push(repo);
+    }
+    if (data.repos.length > 0 && repos.length === 0) return null;
+
+    const fetchedAt =
+        typeof data.fetchedAt === "string" ? String(data.fetchedAt) : "";
+    const totalCount =
+        typeof data.totalCount === "number" && data.totalCount >= 0
+            ? Number(data.totalCount)
+            : repos.length;
+
+    return { version: 1, login, fetchedAt, totalCount, repos };
 }
 
 export function saveStarCache(
@@ -454,7 +463,6 @@ export async function fetchStarredRepos(
             const expectedSlug = `${owner}/${name}`.toLowerCase();
             if (node.nameWithOwner.toLowerCase() !== expectedSlug) continue;
             if (seenRepos.has(expectedSlug)) continue;
-            seenRepos.add(expectedSlug);
             const cloneUrl = `${node.url}.git`;
             if (
                 !isSafeGitUrl(cloneUrl) ||
@@ -464,6 +472,7 @@ export async function fetchStarredRepos(
             ) {
                 continue;
             }
+            seenRepos.add(expectedSlug);
             pageRepos.push({
                 fullName: String(node.nameWithOwner),
                 owner,
