@@ -470,6 +470,34 @@ describe("amulets TUI", () => {
         );
     });
 
+    test("discovers externally cloned repos before pulling", async () => {
+        const pullCalls: string[] = [];
+        await withUI(
+            {
+                width: 90,
+                repos: makeRepos(1),
+                deps: {
+                    findLocalRepoPath: () => `${DEFAULT_CLONE_DIR}/repo-0`,
+                    pullLocalRepo: async (_dir, targetPath) => {
+                        pullCalls.push(targetPath);
+                        return "updated";
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                expect(ui.getState().clonedCount).toBe(0);
+                setup.mockInput.pressKey("u");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(pullCalls).toEqual([`${DEFAULT_CLONE_DIR}/repo-0`]);
+                expect(ui.getState().clonedCount).toBe(1);
+                expect(setup.captureCharFrame()).toContain(
+                    "Updated org-0/repo-0.",
+                );
+            },
+        );
+    });
+
     test("masks PAT entry and accepts bracketed paste", async () => {
         const clock = new ManualClock();
         await withUI(

@@ -507,7 +507,10 @@ export function createUIActions(ctx: ActionsContext) {
             setStatus(`${repo.fullName} is already busy…`, "warn");
             return;
         }
-        const localPath = state.localRepos.get(repo.fullName);
+        const cloneDirSnapshot = state.config.cloneDir;
+        const localPath =
+            state.localRepos.get(repo.fullName) ??
+            deps.findLocalRepoPath(cloneDirSnapshot, repo);
         if (!localPath) {
             setStatus(
                 `Clone ${repo.fullName} first (press enter/space).`,
@@ -515,8 +518,8 @@ export function createUIActions(ctx: ActionsContext) {
             );
             return;
         }
+        state.localRepos.set(repo.fullName, localPath);
 
-        const cloneDirSnapshot = state.config.cloneDir;
         const opEpoch = sessionEpoch;
         const pullController = new AbortController();
         activeGitOps.add(pullController);
