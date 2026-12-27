@@ -304,15 +304,16 @@ export function formatStaticView(
     }
 
     if (state.filteredIndices.length === 0) {
-        const message = state.sync
-            ? "Fetching starred repositories…"
-            : state.localOnly && state.query.length > 0
-              ? `No local repositories match "${state.query}" (press l for all)`
-              : state.localOnly
-                ? "No local repositories cloned yet (press l for all)"
-                : state.query.length > 0
-                  ? `No starred repositories match "${state.query}"`
-                  : "No starred repositories found.";
+        const message =
+            state.sync && state.repos.length === 0
+                ? "Fetching starred repositories…"
+                : state.localOnly && state.query.length > 0
+                  ? `No local repositories match "${state.query}" (press l for all)`
+                  : state.localOnly
+                    ? "No local repositories cloned yet (press l for all)"
+                    : state.query.length > 0
+                      ? `No starred repositories match "${state.query}"`
+                      : "No starred repositories found.";
         return ["", t`  ${mutedText(message, theme)}`];
     }
 

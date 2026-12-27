@@ -1048,6 +1048,65 @@ describe("amulets TUI", () => {
         );
     });
 
+    test("shows empty-filter messages during warm background sync and fetching message during cold sync", async () => {
+        const neverResolves = new Promise<{
+            repos: StarredRepo[];
+            totalCount: number;
+        }>(() => {});
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                repos: makeRepos(2),
+                initialQuery: "nonexistent",
+                initialLocalOnly: true,
+                refreshOnStart: true,
+                deps: {
+                    fetchStarredRepos: () => neverResolves,
+                    saveStarCache: () => {},
+                },
+            },
+            async ({ setup }) => {
+                const localFrame = setup.captureCharFrame();
+                expect(localFrame).toContain(
+                    'No local repositories match "nonexistent" (press l for all)',
+                );
+                expect(localFrame).not.toContain(
+                    "Fetching starred repositories…",
+                );
+
+                setup.mockInput.pressKey("l");
+                await setup.renderOnce();
+                const allFrame = setup.captureCharFrame();
+                expect(allFrame).toContain(
+                    'No starred repositories match "nonexistent"',
+                );
+                expect(allFrame).not.toContain(
+                    "Fetching starred repositories…",
+                );
+            },
+        );
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                repos: [],
+                refreshOnStart: true,
+                deps: {
+                    fetchStarredRepos: () => neverResolves,
+                    saveStarCache: () => {},
+                },
+            },
+            async ({ setup }) => {
+                expect(setup.captureCharFrame()).toContain(
+                    "Fetching starred repositories…",
+                );
+            },
+        );
+    });
+
     test("serializes terminal-editor handoffs and strips ANSI/OSC escapes from repo text and status banners", async () => {
         const clock = new ManualClock();
         const repos: StarredRepo[] = [
