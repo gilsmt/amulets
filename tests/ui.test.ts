@@ -5,6 +5,7 @@ import {
     type TestRendererSetup,
 } from "@opentui/core/testing";
 import type { AuthSession } from "../src/auth.ts";
+import { DirectoryNotFoundError } from "../src/fs.ts";
 import type { StarredRepo } from "../src/github.ts";
 import type { UIDeps } from "../src/ui/actions.ts";
 import {
@@ -983,10 +984,10 @@ describe("amulets TUI", () => {
                         isTerminal: false,
                     }),
                     openInEditor: async (p) => {
-                        throw new Error(`Directory not found: ${p}`);
+                        throw new DirectoryNotFoundError(p);
                     },
                     pullLocalRepo: async (_dir, p) => {
-                        throw new Error(`Directory not found: ${p}`);
+                        throw new DirectoryNotFoundError(p);
                     },
                 },
             },

@@ -10,7 +10,7 @@ import {
     type AuthSession,
 } from "../auth.ts";
 import { resolveCloneDir, saveConfig, type Config } from "../config.ts";
-import { shortenPath } from "../fs.ts";
+import { DirectoryNotFoundError, shortenPath } from "../fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
@@ -70,7 +70,6 @@ export interface UIDeps {
 }
 
 const PROGRESS_THROTTLE_MS = 40;
-const DIRECTORY_NOT_FOUND_PREFIX = "Directory not found:";
 
 interface ActionsContext {
     readonly state: UIState;
@@ -553,11 +552,13 @@ export function createUIActions(ctx: ActionsContext) {
         } catch (err) {
             if (isSessionStale(opEpoch, pullController.signal)) return;
             state.busyRepos.delete(repo.fullName);
-            const msg = getErrorMessage(err);
-            if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
+            if (err instanceof DirectoryNotFoundError) {
                 refreshLocalRepo(repo, cloneDirSnapshot);
             }
-            setStatus(`Pull failed (${repo.fullName}): ${msg}`, "error");
+            setStatus(
+                `Pull failed (${repo.fullName}): ${getErrorMessage(err)}`,
+                "error",
+            );
         } finally {
             activeGitOps.delete(pullController);
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
@@ -593,13 +594,12 @@ export function createUIActions(ctx: ActionsContext) {
             setStatus(`Deleted ${shortenPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
-            const msg = getErrorMessage(err);
-            if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
+            if (err instanceof DirectoryNotFoundError) {
                 refreshLocalRepo(repo, cloneDirSnapshot);
             }
             if (isSessionStale(opEpoch)) return;
             state.busyRepos.delete(repo.fullName);
-            setStatus(`Delete failed: ${msg}`, "error");
+            setStatus(`Delete failed: ${getErrorMessage(err)}`, "error");
         } finally {
             if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
                 ctx.render();
@@ -650,15 +650,17 @@ export function createUIActions(ctx: ActionsContext) {
             })
             .catch((err) => {
                 if (state.destroyed) return;
-                const msg = getErrorMessage(err);
-                if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
+                if (err instanceof DirectoryNotFoundError) {
                     refreshLocalRepo(repo, cloneDirSnapshot);
                 }
                 if (isSessionStale(opEpoch)) {
                     ctx.render();
                     return;
                 }
-                setStatus(`Failed to open ${editor.label}: ${msg}`, "error");
+                setStatus(
+                    `Failed to open ${editor.label}: ${getErrorMessage(err)}`,
+                    "error",
+                );
             })
             .finally(() => {
                 if (editor.isTerminal) {

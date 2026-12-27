@@ -15,7 +15,7 @@ import {
 import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Config } from "./config.ts";
-import { assertInDir, expandPath } from "./fs.ts";
+import { assertInDir, DirectoryNotFoundError, expandPath } from "./fs.ts";
 import {
     isSafeGitUrl,
     parseGitHubRepoSlug,
@@ -289,7 +289,7 @@ function resolveLocalRepo(
     try {
         realTarget = realpathSync(resolvedTarget);
     } catch {
-        throw new Error(`Directory not found: ${resolvedTarget}`);
+        throw new DirectoryNotFoundError(resolvedTarget);
     }
     assertInDir(realBase, realTarget);
     if (!isGitRepository(realBase, realTarget)) {
@@ -710,7 +710,7 @@ export async function deleteLocalRepo(
     try {
         stat = lstatSync(resolvedTarget);
     } catch {
-        throw new Error(`Directory not found: ${resolvedTarget}`);
+        throw new DirectoryNotFoundError(resolvedTarget);
     }
 
     const parentDir = dirname(resolvedTarget);

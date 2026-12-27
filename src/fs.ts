@@ -3,6 +3,13 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+export class DirectoryNotFoundError extends Error {
+    constructor(dirPath: string) {
+        super(`Directory not found: ${dirPath}`);
+        this.name = "DirectoryNotFoundError";
+    }
+}
+
 export function getXdgDir(
     envVar: "XDG_CONFIG_HOME" | "XDG_CACHE_HOME" | "XDG_STATE_HOME",
     fallbackDir: string,
@@ -48,7 +55,7 @@ export function assertInDir(baseDir: string, targetPath: string): void {
         rel === ".." ||
         rel.startsWith(`..${sep}`)
     ) {
-        throw new Error(`Refusing path outside clone directory: ${target}`);
+        throw new Error(`Refusing path outside ${base}: ${target}`);
     }
 }
 

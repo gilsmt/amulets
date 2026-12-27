@@ -248,7 +248,7 @@ export async function fetchGitHubJson<T>(
     return (await res.json()) as T;
 }
 
-export function hasControlOrWhitespace(str: string): boolean {
+function hasControlOrWhitespace(str: string): boolean {
     for (let i = 0; i < str.length; i++) {
         const code = str.charCodeAt(i);
         if (code <= 0x20 || code === 0x7f) return true;

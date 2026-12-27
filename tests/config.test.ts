@@ -298,7 +298,7 @@ describe("local repo discovery & safe git operations", () => {
                     protocol: "https",
                     shallow: false,
                 }),
-            ).rejects.toThrow(/outside clone directory/);
+            ).rejects.toThrow(/Refusing path outside/);
         } finally {
             rmSync(base, { recursive: true, force: true });
             rmSync(outside, { recursive: true, force: true });

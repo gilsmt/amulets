@@ -2,8 +2,7 @@ import { bold, dim, fg, link, t, type StyledText } from "@opentui/core";
 import { shortenPath } from "../fs.ts";
 import { tryGetRepoPath } from "../git.ts";
 import { getGitHubRepoUrl, type StarredRepo } from "../github.ts";
-import type { UIState } from "./state.ts";
-import { getSelectedRepo } from "./state.ts";
+import { getSelectedRepo, type UIState } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
 
 export const MIN_LAYOUT_WIDTH = 20;

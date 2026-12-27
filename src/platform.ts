@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, sep } from "node:path";
-import { expandPath } from "./fs.ts";
+import { DirectoryNotFoundError, expandPath } from "./fs.ts";
 
 export interface EditorCommand {
     readonly cmd: string;
@@ -227,7 +227,7 @@ export async function openInEditor(
         isDir = false;
     }
     if (!isDir) {
-        throw new Error(`Directory not found: ${dirPath}`);
+        throw new DirectoryNotFoundError(dirPath);
     }
 
     const argv = [editor.cmd, ...editor.args, dirPath];

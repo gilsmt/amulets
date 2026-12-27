@@ -27,7 +27,6 @@ import {
 } from "./git.ts";
 import {
     fetchStarredRepos,
-    hasControlOrWhitespace,
     isStarCacheFresh,
     isUnauthorizedError,
     isValidGitHubRepo,
@@ -76,6 +75,8 @@ export interface CliDeps {
     writeStderr: (text: string) => void;
     launchUI: (opts: UILaunchOptions) => Promise<void>;
 }
+
+const TOKEN_RE = /^[!-~]+$/;
 
 const TOP_LEVEL_HELP = `amulets ${VERSION} — minimal TUI and CLI for GitHub starred repositories
 
@@ -662,7 +663,7 @@ async function runLogin(deps: CliDeps, tokenStdin: boolean): Promise<void> {
         if (!token) {
             throw new Error("No token received on stdin.");
         }
-        if (hasControlOrWhitespace(token)) {
+        if (!TOKEN_RE.test(token)) {
             throw new Error(
                 "Invalid token on stdin: expected a single token without whitespace or control characters.",
             );
