@@ -41,31 +41,27 @@ const TERMINAL_EDITORS = new Set([
 ]);
 
 const FALLBACK_EDITORS: ReadonlyArray<{
-    readonly cli: string;
+    readonly cmd: string;
     readonly appPath?: string;
-    readonly label: string;
 }> = [
     {
-        cli: "code",
+        cmd: "code",
         appPath: "/Applications/Visual Studio Code.app",
-        label: "code",
     },
-    { cli: "zed", appPath: "/Applications/Zed.app", label: "zed" },
-    { cli: "cursor", appPath: "/Applications/Cursor.app", label: "cursor" },
+    { cmd: "zed", appPath: "/Applications/Zed.app" },
+    { cmd: "cursor", appPath: "/Applications/Cursor.app" },
     {
-        cli: "windsurf",
+        cmd: "windsurf",
         appPath: "/Applications/Windsurf.app",
-        label: "windsurf",
     },
     {
-        cli: "subl",
+        cmd: "subl",
         appPath: "/Applications/Sublime Text.app",
-        label: "subl",
     },
-    { cli: "nvim", label: "nvim" },
-    { cli: "vim", label: "vim" },
-    { cli: "nano", label: "nano" },
-    { cli: "hx", label: "hx" },
+    { cmd: "nvim" },
+    { cmd: "vim" },
+    { cmd: "nano" },
+    { cmd: "hx" },
 ];
 
 interface DetectEditorOptions {
@@ -75,15 +71,15 @@ interface DetectEditorOptions {
     platform?: NodeJS.Platform;
 }
 
-let terminalHandoffTail: Promise<void> = Promise.resolve();
+let pendingTerminalOp: Promise<void> = Promise.resolve();
 
-function withTerminalHandoffLock<T>(task: () => Promise<T>): Promise<T> {
-    const run = terminalHandoffTail.then(task, task);
-    terminalHandoffTail = run.then(
+function enqueueTerminalOp<T>(fn: () => Promise<T>): Promise<T> {
+    const result = pendingTerminalOp.then(fn, fn);
+    pendingTerminalOp = result.then(
         () => undefined,
         () => undefined,
     );
-    return run;
+    return result;
 }
 
 function tokenizeCommand(raw: string): string[] {
@@ -142,12 +138,12 @@ function isCommandAvailable(
     return which(cmd) !== null;
 }
 
-function deriveEditorLabel(
+function getEditorLabel(
     cmd: string,
     args: readonly string[],
-    base: string,
+    cmdName: string,
 ): string {
-    if (base === "open") {
+    if (cmdName === "open") {
         const appFlagIdx = args.findIndex((arg) => OPEN_APP_FLAG_RE.test(arg));
         const appTarget = appFlagIdx !== -1 ? args[appFlagIdx + 1] : undefined;
         if (appTarget) {
@@ -155,13 +151,13 @@ function deriveEditorLabel(
             if (appName.length > 0) return appName.toLowerCase();
         }
     }
-    if (GENERIC_APP_BINARIES.has(base.toLowerCase())) {
+    if (GENERIC_APP_BINARIES.has(cmdName.toLowerCase())) {
         const appMatch = MACOS_APP_BUNDLE_RE.exec(cmd);
         if (appMatch?.[1]) {
             return appMatch[1].toLowerCase();
         }
     }
-    return base;
+    return cmdName;
 }
 
 export function parseEditorCommand(raw: string): EditorCommand | null {
@@ -171,11 +167,11 @@ export function parseEditorCommand(raw: string): EditorCommand | null {
         rawCmd.startsWith("~/") || rawCmd.startsWith(`~${sep}`)
             ? expandPath(rawCmd)
             : rawCmd;
-    const base = basename(cmd);
-    const label = deriveEditorLabel(cmd, args, base);
+    const cmdName = basename(cmd);
+    const label = getEditorLabel(cmd, args, cmdName);
     const isTerminal =
-        TERMINAL_EDITORS.has(base) ||
-        ((base === "emacs" || base === "emacsclient") &&
+        TERMINAL_EDITORS.has(cmdName) ||
+        ((cmdName === "emacs" || cmdName === "emacsclient") &&
             (args.includes("-nw") || args.includes("--tty")));
     return { cmd, args, label, isTerminal };
 }
@@ -199,8 +195,8 @@ export function detectEditor(
     }
 
     for (const candidate of FALLBACK_EDITORS) {
-        if (which(candidate.cli)) {
-            return parseEditorCommand(candidate.cli);
+        if (which(candidate.cmd)) {
+            return parseEditorCommand(candidate.cmd);
         }
         if (
             platform === "darwin" &&
@@ -210,7 +206,7 @@ export function detectEditor(
             return {
                 cmd: "open",
                 args: ["-a", candidate.appPath],
-                label: candidate.label,
+                label: candidate.cmd,
                 isTerminal: false,
             };
         }
@@ -220,24 +216,24 @@ export function detectEditor(
 }
 
 export async function openInEditor(
-    targetPath: string,
+    dirPath: string,
     editor: EditorCommand,
     hooks?: TerminalHooks,
 ): Promise<void> {
     let isDir: boolean;
     try {
-        isDir = statSync(targetPath).isDirectory();
+        isDir = statSync(dirPath).isDirectory();
     } catch {
         isDir = false;
     }
     if (!isDir) {
-        throw new Error(`Directory not found: ${targetPath}`);
+        throw new Error(`Directory not found: ${dirPath}`);
     }
 
-    const argv = [editor.cmd, ...editor.args, targetPath];
+    const argv = [editor.cmd, ...editor.args, dirPath];
 
     if (editor.isTerminal) {
-        return withTerminalHandoffLock(async () => {
+        return enqueueTerminalOp(async () => {
             await hooks?.suspend?.();
             try {
                 const proc = Bun.spawn(argv, {

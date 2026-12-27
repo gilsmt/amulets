@@ -35,7 +35,7 @@ const GITDIR_LINE_RE = /^gitdir:\s*(.+)$/i;
 const PROGRESS_BREAK_RE = /[\r\n]+/;
 const DETACH_GIT_TTY = process.platform !== "win32";
 
-function pathExistsNoFollow(targetPath: string): boolean {
+function lstatExists(targetPath: string): boolean {
     try {
         lstatSync(targetPath);
         return true;
@@ -52,9 +52,9 @@ function pathExistsNoFollow(targetPath: string): boolean {
     }
 }
 
-function isContainedRealDir(realBase: string, dirPath: string): string | null {
+function realpathInDir(realBase: string, targetPath: string): string | null {
     try {
-        const real = realpathSync(dirPath);
+        const real = realpathSync(targetPath);
         assertContainedPath(realBase, real);
         return real;
     } catch {
@@ -63,8 +63,8 @@ function isContainedRealDir(realBase: string, dirPath: string): string | null {
 }
 
 function resolveGitConfigPath(
-    dirPath: string,
     realBase: string,
+    dirPath: string,
 ): string | null {
     const dotGit = join(dirPath, ".git");
     let stat: Stats;
@@ -76,61 +76,52 @@ function resolveGitConfigPath(
     if (stat.isDirectory()) {
         return join(dotGit, "config");
     }
-    if (stat.isFile()) {
-        try {
-            const firstLine = readFileSync(dotGit, "utf8").split(
-                LINE_BREAK_RE,
-            )[0];
-            const match = firstLine?.match(GITDIR_LINE_RE);
-            if (!match?.[1]) return null;
-            const gitDir = resolve(dirPath, match[1].trim());
-            const realGitDir = isContainedRealDir(realBase, gitDir);
-            if (!realGitDir || !statSync(realGitDir).isDirectory()) return null;
-            const commonDirFile = join(realGitDir, "commondir");
-            try {
-                if (lstatSync(commonDirFile).isFile()) {
-                    const rel = readFileSync(commonDirFile, "utf8").trim();
-                    if (rel) {
-                        const commonDir = resolve(realGitDir, rel);
-                        const realCommonDir = isContainedRealDir(
-                            realBase,
-                            commonDir,
-                        );
-                        if (
-                            realCommonDir &&
-                            statSync(realCommonDir).isDirectory()
-                        ) {
-                            return join(realCommonDir, "config");
-                        }
-                    }
-                }
-            } catch {
-                // No commondir file or unreadable; fall back to gitDir/config.
-            }
-            return join(realGitDir, "config");
-        } catch {
-            return null;
-        }
+    if (!stat.isFile()) return null;
+
+    let realGitDir: string | null;
+    try {
+        const firstLine = readFileSync(dotGit, "utf8").split(LINE_BREAK_RE)[0];
+        const match = firstLine?.match(GITDIR_LINE_RE);
+        if (!match?.[1]) return null;
+        realGitDir = realpathInDir(realBase, resolve(dirPath, match[1].trim()));
+        if (!realGitDir || !statSync(realGitDir).isDirectory()) return null;
+    } catch {
+        return null;
     }
-    return null;
+
+    const commonDirFile = join(realGitDir, "commondir");
+    try {
+        if (lstatSync(commonDirFile).isFile()) {
+            const rel = readFileSync(commonDirFile, "utf8").trim();
+            const realCommonDir = rel
+                ? realpathInDir(realBase, resolve(realGitDir, rel))
+                : null;
+            if (realCommonDir && statSync(realCommonDir).isDirectory()) {
+                return join(realCommonDir, "config");
+            }
+        }
+    } catch {
+        // No commondir file or unreadable; fall back to gitDir/config.
+    }
+    return join(realGitDir, "config");
 }
 
-function isGitRepository(dirPath: string, realBase: string): boolean {
-    return resolveGitConfigPath(dirPath, realBase) !== null;
+function isGitRepository(realBase: string, dirPath: string): boolean {
+    return resolveGitConfigPath(realBase, dirPath) !== null;
 }
 
 function readGitHubRemoteSlug(
-    dirPath: string,
     realBase: string,
+    dirPath: string,
 ): string | null {
-    const configPath = resolveGitConfigPath(dirPath, realBase);
+    const configPath = resolveGitConfigPath(realBase, dirPath);
     if (!configPath) return null;
 
     let content: string;
     try {
         if (!lstatSync(configPath).isFile()) return null;
-        const realConfig = realpathSync(configPath);
-        assertContainedPath(realBase, realConfig);
+        const realConfig = realpathInDir(realBase, configPath);
+        if (!realConfig) return null;
         content = String(readFileSync(realConfig, "utf8"));
     } catch {
         return null;
@@ -261,7 +252,7 @@ async function readProgressStream(
     return lastSshErrorLine || lastLine;
 }
 
-function resolveContainedTarget(
+function resolveInDir(
     cloneDir: string,
     targetPath: string,
 ): { realBase: string; resolvedTarget: string } {
@@ -289,14 +280,11 @@ function resolveContainedTarget(
     return { realBase, resolvedTarget };
 }
 
-function resolveContainedLocalRepo(
+function resolveLocalRepo(
     cloneDir: string,
     targetPath: string,
 ): { realBase: string; realTarget: string } {
-    const { realBase, resolvedTarget } = resolveContainedTarget(
-        cloneDir,
-        targetPath,
-    );
+    const { realBase, resolvedTarget } = resolveInDir(cloneDir, targetPath);
     let realTarget: string;
     try {
         realTarget = realpathSync(resolvedTarget);
@@ -304,7 +292,7 @@ function resolveContainedLocalRepo(
         throw new Error(`Directory not found: ${resolvedTarget}`);
     }
     assertContainedPath(realBase, realTarget);
-    if (!isGitRepository(realTarget, realBase)) {
+    if (!isGitRepository(realBase, realTarget)) {
         throw new Error(`Not a git repository: ${realTarget}`);
     }
     return { realBase, realTarget };
@@ -333,7 +321,7 @@ async function runGitRevParse(
     return { exitCode, stdout };
 }
 
-async function assertEffectiveGitPathsContained(
+async function assertGitPathsInDir(
     realBase: string,
     realTarget: string,
     env: Record<string, string | undefined>,
@@ -461,11 +449,11 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
             continue;
         }
         const entryPath = join(base, entryName);
-        const realEntry = isContainedRealDir(realBase, entryPath);
+        const realEntry = realpathInDir(realBase, entryPath);
         if (!realEntry) continue;
 
-        if (isGitRepository(realEntry, realBase)) {
-            const slug = readGitHubRemoteSlug(realEntry, realBase);
+        if (isGitRepository(realBase, realEntry)) {
+            const slug = readGitHubRemoteSlug(realBase, realEntry);
             if (slug && !canonicalSlugs.has(slug) && !discovered.has(slug)) {
                 discovered.set(slug, entryPath);
             }
@@ -488,10 +476,10 @@ export function discoverLocalRepos(cloneDir: string): Map<string, string> {
                 continue;
             }
             const childPath = join(entryPath, childName);
-            const realChild = isContainedRealDir(realBase, childPath);
-            if (!realChild || !isGitRepository(realChild, realBase)) continue;
+            const realChild = realpathInDir(realBase, childPath);
+            if (!realChild || !isGitRepository(realBase, realChild)) continue;
 
-            const remoteSlug = readGitHubRemoteSlug(realChild, realBase);
+            const remoteSlug = readGitHubRemoteSlug(realBase, realChild);
             const pathSlug = `${entryName}/${childName}`.toLowerCase();
             const slug = remoteSlug ?? pathSlug;
             const isCanonical = slug === pathSlug;
@@ -540,9 +528,9 @@ export function findLocalRepoPath(
     if (target) {
         try {
             const realBase = realpathSync(expandPath(cloneDir));
-            const realTarget = isContainedRealDir(realBase, target);
-            if (realTarget && isGitRepository(realTarget, realBase)) {
-                const remoteSlug = readGitHubRemoteSlug(realTarget, realBase);
+            const realTarget = realpathInDir(realBase, target);
+            if (realTarget && isGitRepository(realBase, realTarget)) {
+                const remoteSlug = readGitHubRemoteSlug(realBase, realTarget);
                 const expectedSlug = `${repo.owner}/${repo.name}`.toLowerCase();
                 if (!remoteSlug || remoteSlug === expectedSlug) {
                     return target;
@@ -566,12 +554,9 @@ export async function pullLocalRepo(
     if (signal?.aborted) {
         throw new Error("Pull cancelled");
     }
-    const { realBase, realTarget } = resolveContainedLocalRepo(
-        cloneDir,
-        targetPath,
-    );
+    const { realBase, realTarget } = resolveLocalRepo(cloneDir, targetPath);
     const env = buildGitEnv(token);
-    await assertEffectiveGitPathsContained(realBase, realTarget, env, signal);
+    await assertGitPathsInDir(realBase, realTarget, env, signal);
     const beforeHead = await readGitHead(realTarget, env, signal);
     if (signal?.aborted) {
         throw new Error("Pull cancelled");
@@ -631,7 +616,7 @@ export async function cloneRepo(
     }
     const base = expandPath(config.cloneDir);
     const target = getRepoTargetPath(base, repo.owner, repo.name);
-    if (pathExistsNoFollow(target)) {
+    if (lstatExists(target)) {
         throw new Error(`Directory already exists: ${target}`);
     }
 
@@ -700,7 +685,7 @@ export async function cloneRepo(
                 lastErrorLine || `git clone failed with exit code ${exitCode}`,
             );
         }
-        if (pathExistsNoFollow(target)) {
+        if (lstatExists(target)) {
             throw new Error(`Directory already exists: ${target}`);
         }
         renameSync(stagingPath, target);
@@ -718,10 +703,7 @@ export async function deleteLocalRepo(
     cloneDir: string,
     targetPath: string,
 ): Promise<string> {
-    const { realBase, resolvedTarget } = resolveContainedTarget(
-        cloneDir,
-        targetPath,
-    );
+    const { realBase, resolvedTarget } = resolveInDir(cloneDir, targetPath);
 
     // Use lstatSync so symlinks are detected without following them.
     let stat: Stats;
@@ -742,7 +724,7 @@ export async function deleteLocalRepo(
     } else {
         const realTarget = realpathSync(resolvedTarget);
         assertContainedPath(realBase, realTarget);
-        if (!isGitRepository(realTarget, realBase)) {
+        if (!isGitRepository(realBase, realTarget)) {
             throw new Error(
                 `Refusing to delete non-git directory: ${realTarget}`,
             );
