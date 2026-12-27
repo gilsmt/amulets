@@ -83,12 +83,12 @@ function measureAndTruncate(str: string, maxWidth: number): MeasuredText {
     const budget = maxWidth - 1;
     // Printable ASCII is one column per char, so most descriptions skip grapheme segmentation (11x faster than measuring each code point).
     let asciiEnd = 0;
-    while (asciiEnd < budget && asciiEnd < str.length) {
+    while (asciiEnd <= budget && asciiEnd < str.length) {
         const code = str.charCodeAt(asciiEnd);
         if (code < 0x20 || code > 0x7e) break;
         asciiEnd++;
     }
-    if (asciiEnd === budget) {
+    if (asciiEnd > budget) {
         return { text: `${str.slice(0, budget)}…`, width: maxWidth };
     }
     // The last ASCII char may start a grapheme with what follows, such as a keycap emoji.

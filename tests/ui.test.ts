@@ -7,7 +7,11 @@ import {
 import type { AuthSession } from "../src/auth.ts";
 import type { StarredRepo } from "../src/github.ts";
 import type { UIDeps } from "../src/ui/actions.ts";
-import { formatPromptBar, formatStaticView } from "../src/ui/format.ts";
+import {
+    formatPromptBar,
+    formatRow,
+    formatStaticView,
+} from "../src/ui/format.ts";
 import { mountUI } from "../src/ui/index.ts";
 import { createUIState } from "../src/ui/state.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
@@ -240,6 +244,40 @@ describe("UI formatting", () => {
             .flatMap((line) => (typeof line === "string" ? [] : line.chunks))
             .find((c) => c.text === "https://github.com/login/device");
         expect(uriChunk?.link?.url).toBe("https://github.com/login/device");
+    });
+
+    test("does not split combining marks or keycap emoji at the ASCII truncation boundary", () => {
+        const baseRepo = makeRepos(1)[0]!;
+        const prefix = "01234567890123456789012";
+
+        const combiningRow = styledTextString(
+            formatRow(
+                { ...baseRepo, description: `${prefix}c\u0301rest` },
+                {
+                    isSelected: false,
+                    isCloned: false,
+                    isBusy: false,
+                    width: 60,
+                    theme,
+                },
+            ),
+        );
+        expect(combiningRow).toContain(`${prefix}c\u0301…`);
+
+        const keycapRow = styledTextString(
+            formatRow(
+                { ...baseRepo, description: `${prefix}1\uFE0F\u20E3rest` },
+                {
+                    isSelected: false,
+                    isCloned: false,
+                    isBusy: false,
+                    width: 60,
+                    theme,
+                },
+            ),
+        );
+        expect(keycapRow).toContain(`${prefix}…`);
+        expect(keycapRow).not.toContain(`${prefix}1…`);
     });
 });
 
