@@ -826,24 +826,7 @@ export async function runCli(
     if (values.history) {
         const entries = deps.loadHistory();
         if (values.json) {
-            const payload = [];
-            for (const entry of entries) {
-                payload.push(
-                    entry.path !== undefined
-                        ? {
-                              repo: entry.repo,
-                              action: entry.action,
-                              at: entry.at,
-                              path: entry.path,
-                          }
-                        : {
-                              repo: entry.repo,
-                              action: entry.action,
-                              at: entry.at,
-                          },
-                );
-            }
-            writeJson(deps, payload);
+            writeJson(deps, entries);
         } else if (entries.length > 0) {
             deps.writeStdout(`${entries.map(formatHistoryLine).join("\n")}\n`);
         } else if (deps.isStdoutTTY) {

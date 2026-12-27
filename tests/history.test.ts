@@ -36,8 +36,16 @@ describe("history", () => {
         expect(loadHistory()).toEqual([]);
     });
 
-    test("drops malformed entries on load", () => {
+    test("drops malformed entries, omits empty paths, deduplicates, and caps on load", () => {
         mkdirSync(join(stateHome, "amulets"), { recursive: true });
+        const overflow = Array.from(
+            { length: MAX_HISTORY_ENTRIES + 5 },
+            (_, i) => ({
+                repo: `org/repo-${i}`,
+                action: "browser",
+                at: "2026-12-20T18:00:00.000Z",
+            }),
+        );
         writeFileSync(
             getHistoryPath(),
             JSON.stringify({
@@ -48,6 +56,18 @@ describe("history", () => {
                         action: "cloned",
                         at: "2026-12-20T18:00:00.000Z",
                         path: "/tmp/widget",
+                    },
+                    {
+                        repo: "Acme/Widget",
+                        action: "opened",
+                        at: "2026-12-20T17:00:00.000Z",
+                        path: "/tmp/old-widget",
+                    },
+                    {
+                        repo: "acme/empty-path",
+                        action: "browser",
+                        at: "2026-12-20T18:00:00.000Z",
+                        path: "",
                     },
                     {
                         repo: "bad/action",
@@ -64,17 +84,30 @@ describe("history", () => {
                         action: "browser",
                         at: "not-a-date",
                     },
+                    ...overflow,
                 ],
             }),
             "utf8",
         );
 
-        expect(loadHistory()).toEqual([
+        const loaded = loadHistory();
+        expect(loaded.length).toBe(MAX_HISTORY_ENTRIES);
+        expect(loaded.slice(0, 3)).toEqual([
             {
                 repo: "acme/widget",
                 action: "cloned",
                 at: "2026-12-20T18:00:00.000Z",
                 path: "/tmp/widget",
+            },
+            {
+                repo: "acme/empty-path",
+                action: "browser",
+                at: "2026-12-20T18:00:00.000Z",
+            },
+            {
+                repo: "org/repo-0",
+                action: "browser",
+                at: "2026-12-20T18:00:00.000Z",
             },
         ]);
     });
@@ -143,5 +176,21 @@ describe("history", () => {
                 at: "2026-12-20T18:42:15.123Z",
             }),
         ).toBe("2026-12-20 18:42  browser  acme/tool");
+
+        expect(
+            formatHistoryLine({
+                repo: "acme/offset",
+                action: "deleted",
+                at: "2026-12-20T20:42:15+02:00",
+            }),
+        ).toBe("2026-12-20 18:42  deleted  acme/offset");
+
+        expect(
+            formatHistoryLine({
+                repo: "acme/rfc2822",
+                action: "cloned",
+                at: "Sun, 20 Dec 2026 18:42:15 GMT",
+            }),
+        ).toBe("2026-12-20 18:42  cloned   acme/rfc2822");
     });
 });

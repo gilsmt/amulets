@@ -13,35 +13,38 @@ export interface HistoryEntry {
 
 export const MAX_HISTORY_ENTRIES = 100;
 
-const VALID_ACTIONS = new Set<HistoryAction>([
+const HISTORY_ACTIONS: readonly HistoryAction[] = [
     "cloned",
     "opened",
     "browser",
     "deleted",
-]);
+];
+
+const VALID_ACTIONS = new Set<HistoryAction>(HISTORY_ACTIONS);
+
+let ACTION_COL_WIDTH = 0;
+for (const action of HISTORY_ACTIONS) {
+    if (action.length > ACTION_COL_WIDTH) {
+        ACTION_COL_WIDTH = action.length;
+    }
+}
+
+function isHistoryAction(value: string): value is HistoryAction {
+    return VALID_ACTIONS.has(value as HistoryAction);
+}
 
 function parseHistoryEntry(item: unknown): HistoryEntry | null {
     if (typeof item !== "object" || item === null) return null;
-    const record = item as Record<string, unknown>;
-    const repo = record.repo;
-    const action = record.action;
-    const at = record.at;
-    const path = record.path;
-    if (
-        typeof repo !== "string" ||
-        repo.length === 0 ||
-        typeof action !== "string" ||
-        !VALID_ACTIONS.has(action as HistoryAction) ||
-        typeof at !== "string" ||
-        !Number.isFinite(Date.parse(at)) ||
-        (path !== undefined && typeof path !== "string")
-    ) {
+    const { repo, action, at, path } = item as Record<string, unknown>;
+
+    if (typeof repo !== "string" || repo.length === 0) return null;
+    if (typeof action !== "string" || !isHistoryAction(action)) return null;
+    if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) {
         return null;
     }
-    const validAction = action as HistoryAction;
-    return typeof path === "string"
-        ? { repo, action: validAction, at, path }
-        : { repo, action: validAction, at };
+    if (path !== undefined && typeof path !== "string") return null;
+
+    return path ? { repo, action, at, path } : { repo, action, at };
 }
 
 export function getHistoryPath(): string {
@@ -52,14 +55,20 @@ export function loadHistory(): HistoryEntry[] {
     try {
         const raw: unknown = JSON.parse(readFileSync(getHistoryPath(), "utf8"));
         if (typeof raw !== "object" || raw === null) return [];
-        const parsed = raw as Record<string, unknown>;
-        if (parsed.version !== 1 || !Array.isArray(parsed.entries)) {
+        const { version, entries: rawEntries } = raw as Record<string, unknown>;
+        if (version !== 1 || !Array.isArray(rawEntries)) {
             return [];
         }
         const entries: HistoryEntry[] = [];
-        for (const item of parsed.entries) {
+        const seen = new Set<string>();
+        for (const item of rawEntries) {
+            if (entries.length >= MAX_HISTORY_ENTRIES) break;
             const entry = parseHistoryEntry(item);
-            if (entry) entries.push(entry);
+            if (!entry) continue;
+            const key = entry.repo.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            entries.push(entry);
         }
         return entries;
     } catch {
@@ -73,12 +82,10 @@ export function recordHistory(entry: {
     path?: string;
     at?: string;
 }): HistoryEntry[] {
-    const normalized: HistoryEntry = {
-        repo: entry.repo,
-        action: entry.action,
-        at: entry.at ?? String(new Date().toISOString()),
-        ...(entry.path ? { path: entry.path } : {}),
-    };
+    const at = entry.at ?? String(new Date().toISOString());
+    const normalized: HistoryEntry = entry.path
+        ? { repo: entry.repo, action: entry.action, at, path: entry.path }
+        : { repo: entry.repo, action: entry.action, at };
     const key = entry.repo.toLowerCase();
     const existing = loadHistory();
     const next: HistoryEntry[] = [normalized];
@@ -88,29 +95,20 @@ export function recordHistory(entry: {
             next.push(item);
         }
     }
-    const serializedEntries = [];
-    for (const item of next) {
-        serializedEntries.push(
-            item.path !== undefined
-                ? {
-                      repo: item.repo,
-                      action: item.action,
-                      at: item.at,
-                      path: item.path,
-                  }
-                : { repo: item.repo, action: item.action, at: item.at },
-        );
-    }
     writeTextAtomic(
         getHistoryPath(),
-        `${JSON.stringify({ version: 1, entries: serializedEntries }, null, 2)}\n`,
+        `${JSON.stringify({ version: 1, entries: next }, null, 2)}\n`,
     );
     return next;
 }
 
 export function formatHistoryLine(entry: HistoryEntry): string {
-    const ts = entry.at.slice(0, 16).replace("T", " ");
-    const action = entry.action.padEnd(7);
+    const parsedAt = Date.parse(entry.at);
+    const iso = Number.isFinite(parsedAt)
+        ? String(new Date(parsedAt).toISOString())
+        : entry.at;
+    const ts = iso.slice(0, 16).replace("T", " ");
+    const action = entry.action.padEnd(ACTION_COL_WIDTH);
     const pathPart = entry.path ? `  ${formatShortPath(entry.path)}` : "";
     return `${ts}  ${action}  ${entry.repo}${pathPart}`;
 }
