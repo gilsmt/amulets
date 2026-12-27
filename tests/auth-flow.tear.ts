@@ -184,7 +184,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                 detectEditor: () => null,
                 openInEditor: async () => {},
                 openInBrowser: async () => {},
-                recordHistory: () => [],
+                saveHistoryEntry: () => {},
                 readGhToken: () => {
                     const op: PendingOp<string | null> = {
                         deferred: deferred(),
@@ -224,7 +224,7 @@ const authHost = host<AuthApp, Act, null, Snap>({
                     base.pendingLoginChecks.push(op);
                     return op.deferred.promise;
                 },
-                authenticateAndSaveToken: async (rawToken, signal) => {
+                verifyAndSaveToken: async (rawToken, signal) => {
                     const token = rawToken.trim();
                     const loginOp: PendingOp<string> = {
                         deferred: deferred(),

@@ -101,7 +101,7 @@ async function withUI(
                     local.get(`${repo.owner}/${repo.name}`) ?? null,
                 saveConfig: () => {},
                 readGhToken: async () => null,
-                recordHistory: () => [],
+                saveHistoryEntry: () => {},
                 ...opts.deps,
             },
         });
@@ -330,9 +330,8 @@ describe("amulets TUI", () => {
                     openInBrowser: async (url) => {
                         browserCalls.push(url);
                     },
-                    recordHistory: (entry) => {
+                    saveHistoryEntry: (entry) => {
                         historyCalls.push(`${entry.action}:${entry.repo}`);
-                        return [];
                     },
                 },
             },
@@ -1282,7 +1281,7 @@ describe("amulets TUI", () => {
                 session: null,
                 repos: [],
                 deps: {
-                    authenticateAndSaveToken: async (rawToken) => {
+                    verifyAndSaveToken: async (rawToken) => {
                         await new Promise<void>((resolve) => {
                             finishSave = resolve;
                         });

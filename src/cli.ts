@@ -1,13 +1,13 @@
 import { parseArgs } from "node:util";
 import { version as VERSION } from "../package.json" with { type: "json" };
 import {
-    authenticateAndSaveToken,
     clearSessionCache,
     deleteKeychainToken,
     pollDeviceToken,
     requestDeviceCode,
     resolveAuthSession,
     resolveClientId,
+    verifyAndSaveToken,
     type AuthSession,
 } from "./auth.ts";
 import {
@@ -17,13 +17,13 @@ import {
     type Config,
 } from "./config.ts";
 import { filterRepos } from "./filter.ts";
-import { formatShortPath } from "./fs.ts";
+import { shortenPath } from "./fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
     findLocalRepoPath,
     findLocalRepos,
-    tryGetRepoTargetPath,
+    tryGetRepoPath,
 } from "./git.ts";
 import {
     fetchStarredRepos,
@@ -35,7 +35,11 @@ import {
     saveStarCache,
     type StarredRepo,
 } from "./github.ts";
-import { formatHistoryLine, loadHistory, recordHistory } from "./history.ts";
+import {
+    formatHistoryLine,
+    loadHistoryEntries,
+    saveHistoryEntry,
+} from "./history.ts";
 
 export interface UILaunchOptions {
     config: Config;
@@ -57,10 +61,10 @@ export interface CliDeps {
     findLocalRepos: typeof findLocalRepos;
     cloneRepo: typeof cloneRepo;
     deleteLocalRepo: typeof deleteLocalRepo;
-    loadHistory: typeof loadHistory;
-    recordHistory: typeof recordHistory;
+    loadHistoryEntries: typeof loadHistoryEntries;
+    saveHistoryEntry: typeof saveHistoryEntry;
     deleteKeychainToken: typeof deleteKeychainToken;
-    authenticateAndSaveToken: typeof authenticateAndSaveToken;
+    verifyAndSaveToken: typeof verifyAndSaveToken;
     resolveClientId: typeof resolveClientId;
     requestDeviceCode: typeof requestDeviceCode;
     pollDeviceToken: typeof pollDeviceToken;
@@ -196,10 +200,10 @@ class DefaultCliDeps implements CliDeps {
     findLocalRepos = findLocalRepos;
     cloneRepo = cloneRepo;
     deleteLocalRepo = deleteLocalRepo;
-    loadHistory = loadHistory;
-    recordHistory = recordHistory;
+    loadHistoryEntries = loadHistoryEntries;
+    saveHistoryEntry = saveHistoryEntry;
     deleteKeychainToken = deleteKeychainToken;
-    authenticateAndSaveToken = authenticateAndSaveToken;
+    verifyAndSaveToken = verifyAndSaveToken;
     resolveClientId = resolveClientId;
     requestDeviceCode = requestDeviceCode;
     pollDeviceToken = pollDeviceToken;
@@ -349,14 +353,14 @@ function parseDirFlag(
     return resolveCloneDir(raw);
 }
 
-function recordBestEffort(
+function trySaveHistoryEntry(
     deps: CliDeps,
     repo: string,
     action: "cloned" | "deleted",
     path: string,
 ): void {
     try {
-        deps.recordHistory({ repo, action, path });
+        deps.saveHistoryEntry({ repo, action, path });
     } catch {
         // History tracking is best-effort and must never fail repo commands.
     }
@@ -467,7 +471,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     if (dryRun) {
-        const plannedPath = tryGetRepoTargetPath(config.cloneDir, slug);
+        const plannedPath = tryGetRepoPath(config.cloneDir, slug);
         if (!plannedPath) {
             throw new Error(
                 `Refusing unsafe repository path: ${slug.fullName}`,
@@ -508,7 +512,7 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
         undefined,
         session.token,
     );
-    recordBestEffort(deps, repo.fullName, "cloned", clonedPath);
+    trySaveHistoryEntry(deps, repo.fullName, "cloned", clonedPath);
 
     if (values.json) {
         writeJson(deps, {
@@ -638,7 +642,7 @@ async function runRmCommand(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     const removed = await deps.deleteLocalRepo(cloneDir, localPath);
-    recordBestEffort(deps, slug.fullName, "deleted", removed);
+    trySaveHistoryEntry(deps, slug.fullName, "deleted", removed);
 
     if (values.json) {
         writeJson(deps, {
@@ -699,7 +703,7 @@ async function runLogin(deps: CliDeps, tokenStdin: boolean): Promise<void> {
         }
     }
 
-    const session = await deps.authenticateAndSaveToken(token);
+    const session = await deps.verifyAndSaveToken(token);
     deps.writeStdout(
         `Signed in as @${session.login} (stored in OS Keychain).\n`,
     );
@@ -824,7 +828,7 @@ export async function runCli(
     });
 
     if (values.history) {
-        const entries = deps.loadHistory();
+        const entries = deps.loadHistoryEntries();
         if (values.json) {
             writeJson(deps, entries);
         } else if (entries.length > 0) {
@@ -875,9 +879,7 @@ export async function runCli(
             const config = deps.loadConfig();
             config.cloneDir = dir;
             deps.saveConfig(config);
-            deps.writeStdout(
-                `Clone directory set to ${formatShortPath(dir)}.\n`,
-            );
+            deps.writeStdout(`Clone directory set to ${shortenPath(dir)}.\n`);
             return 0;
         }
         deps.writeStderr(

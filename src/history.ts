@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { formatShortPath, getXdgDir, writeTextAtomic } from "./fs.ts";
+import { getXdgDir, shortenPath, writeFileAtomic } from "./fs.ts";
 
 export type HistoryAction = "cloned" | "opened" | "browser" | "deleted";
 
@@ -51,7 +51,7 @@ export function getHistoryPath(): string {
     return join(getXdgDir("XDG_STATE_HOME", ".local/state"), "history.json");
 }
 
-export function loadHistory(): HistoryEntry[] {
+export function loadHistoryEntries(): HistoryEntry[] {
     try {
         const raw: unknown = JSON.parse(readFileSync(getHistoryPath(), "utf8"));
         if (typeof raw !== "object" || raw === null) return [];
@@ -76,18 +76,18 @@ export function loadHistory(): HistoryEntry[] {
     }
 }
 
-export function recordHistory(entry: {
+export function saveHistoryEntry(entry: {
     repo: string;
     action: HistoryAction;
     path?: string;
     at?: string;
-}): HistoryEntry[] {
+}): void {
     const at = entry.at ?? String(new Date().toISOString());
     const normalized: HistoryEntry = entry.path
         ? { repo: entry.repo, action: entry.action, at, path: entry.path }
         : { repo: entry.repo, action: entry.action, at };
     const key = entry.repo.toLowerCase();
-    const existing = loadHistory();
+    const existing = loadHistoryEntries();
     const next: HistoryEntry[] = [normalized];
     for (const item of existing) {
         if (next.length >= MAX_HISTORY_ENTRIES) break;
@@ -95,11 +95,10 @@ export function recordHistory(entry: {
             next.push(item);
         }
     }
-    writeTextAtomic(
+    writeFileAtomic(
         getHistoryPath(),
         `${JSON.stringify({ version: 1, entries: next }, null, 2)}\n`,
     );
-    return next;
 }
 
 export function formatHistoryLine(entry: HistoryEntry): string {
@@ -109,6 +108,6 @@ export function formatHistoryLine(entry: HistoryEntry): string {
         : entry.at;
     const ts = iso.slice(0, 16).replace("T", " ");
     const action = entry.action.padEnd(ACTION_COL_WIDTH);
-    const pathPart = entry.path ? `  ${formatShortPath(entry.path)}` : "";
+    const pathPart = entry.path ? `  ${shortenPath(entry.path)}` : "";
     return `${ts}  ${action}  ${entry.repo}${pathPart}`;
 }

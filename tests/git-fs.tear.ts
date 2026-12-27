@@ -20,7 +20,7 @@ import {
     deleteLocalRepo,
     findLocalRepoPath,
     findLocalRepos,
-    getRepoTargetPath,
+    getRepoPath,
 } from "../src/git.ts";
 import type { StarredRepo } from "../src/github.ts";
 
@@ -171,7 +171,7 @@ const fsHost = host<FsApp, Act, Reply, Snap>({
                     const r = REPOS[a.idx]!;
                     const target =
                         findLocalRepoPath(app.base, r) ??
-                        getRepoTargetPath(app.base, r.owner, r.name);
+                        getRepoPath(app.base, r.owner, r.name);
                     await deleteLocalRepo(app.base, target);
                     return { ok: true };
                 }

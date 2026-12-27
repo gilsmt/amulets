@@ -29,7 +29,7 @@ export function expandPath(input: string): string {
     return resolve(trimmed);
 }
 
-export function formatShortPath(absPath: string): string {
+export function shortenPath(absPath: string): string {
     const home = homedir();
     if (absPath === home) return "~";
     if (absPath.startsWith(`${home}${sep}`) || absPath.startsWith(`${home}/`)) {
@@ -38,7 +38,7 @@ export function formatShortPath(absPath: string): string {
     return absPath;
 }
 
-export function assertContainedPath(baseDir: string, targetPath: string): void {
+export function assertInDir(baseDir: string, targetPath: string): void {
     const base = expandPath(baseDir);
     const target = resolve(targetPath);
     const rel = relative(base, target);
@@ -52,7 +52,7 @@ export function assertContainedPath(baseDir: string, targetPath: string): void {
     }
 }
 
-export function writeTextAtomic(filePath: string, serialized: string): void {
+export function writeFileAtomic(filePath: string, serialized: string): void {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
     const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
     writeFileSync(tmpPath, serialized, {

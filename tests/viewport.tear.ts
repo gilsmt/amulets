@@ -127,7 +127,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 saveStarCache: () => {},
                 readGhToken: async () => null,
                 fetchViewerLogin: async () => "octocat",
-                authenticateAndSaveToken: async () => ({
+                verifyAndSaveToken: async () => ({
                     token: "tok",
                     login: "octocat",
                     source: "keychain",
@@ -142,7 +142,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 detectEditor: () => null,
                 openInEditor: async () => {},
                 openInBrowser: async () => {},
-                recordHistory: () => [],
+                saveHistoryEntry: () => {},
                 fetchStarredRepos: () =>
                     new Promise((resolve) => {
                         base.pendingSync = resolve;

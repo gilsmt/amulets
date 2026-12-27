@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getCacheDir, writeTextAtomic } from "./fs.ts";
+import { getCacheDir, writeFileAtomic } from "./fs.ts";
 
 export interface StarredRepo {
     readonly fullName: string;
@@ -408,7 +408,7 @@ export function saveStarCache(
         totalCount,
         repos: serializedRepos,
     });
-    writeTextAtomic(getStarCachePath(login), serialized);
+    writeFileAtomic(getStarCachePath(login), serialized);
 }
 
 export async function fetchStarredRepos(

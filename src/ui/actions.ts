@@ -1,5 +1,4 @@
 import {
-    authenticateAndSaveToken,
     clearSessionCache,
     deleteKeychainToken,
     fetchViewerLogin,
@@ -7,10 +6,11 @@ import {
     readGhToken,
     requestDeviceCode,
     resolveClientId,
+    verifyAndSaveToken,
     type AuthSession,
 } from "../auth.ts";
 import { resolveCloneDir, saveConfig, type Config } from "../config.ts";
-import { formatShortPath } from "../fs.ts";
+import { shortenPath } from "../fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
@@ -18,7 +18,7 @@ import {
     findLocalRepoPath,
     matchLocalRepos,
     pullLocalRepo,
-    tryGetRepoTargetPath,
+    tryGetRepoPath,
 } from "../git.ts";
 import {
     fetchStarredRepos,
@@ -28,7 +28,7 @@ import {
     saveStarCache,
     type StarredRepo,
 } from "../github.ts";
-import { recordHistory, type HistoryAction } from "../history.ts";
+import { saveHistoryEntry, type HistoryAction } from "../history.ts";
 import {
     detectEditor,
     openInBrowser,
@@ -57,7 +57,7 @@ export interface UIDeps {
     saveStarCache: typeof saveStarCache;
     readGhToken: typeof readGhToken;
     fetchViewerLogin: typeof fetchViewerLogin;
-    authenticateAndSaveToken: typeof authenticateAndSaveToken;
+    verifyAndSaveToken: typeof verifyAndSaveToken;
     requestDeviceCode: typeof requestDeviceCode;
     pollDeviceToken: typeof pollDeviceToken;
     deleteKeychainToken: typeof deleteKeychainToken;
@@ -66,7 +66,7 @@ export interface UIDeps {
     openInEditor: typeof openInEditor;
     openInBrowser: typeof openInBrowser;
     copyToClipboard: (text: string) => Promise<boolean>;
-    recordHistory: typeof recordHistory;
+    saveHistoryEntry: typeof saveHistoryEntry;
 }
 
 const PROGRESS_THROTTLE_MS = 40;
@@ -83,7 +83,7 @@ interface ActionsContext {
     readonly renderPromptBar: () => void;
 }
 
-function errorMessage(err: unknown): string {
+function getErrorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
@@ -100,7 +100,7 @@ export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
         saveStarCache,
         readGhToken,
         fetchViewerLogin,
-        authenticateAndSaveToken,
+        verifyAndSaveToken,
         requestDeviceCode,
         pollDeviceToken,
         deleteKeychainToken,
@@ -109,7 +109,7 @@ export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
         openInEditor,
         openInBrowser,
         copyToClipboard: async () => false,
-        recordHistory,
+        saveHistoryEntry,
         ...overrides,
     };
 }
@@ -131,13 +131,13 @@ export function createUIActions(ctx: ActionsContext) {
         return result;
     }
 
-    function recordInteraction(
+    function trySaveHistoryEntry(
         repo: string,
         action: HistoryAction,
         path?: string,
     ): void {
         try {
-            deps.recordHistory({ repo, action, path });
+            deps.saveHistoryEntry({ repo, action, path });
         } catch {
             // History tracking is best-effort and must never fail repo actions.
         }
@@ -222,7 +222,7 @@ export function createUIActions(ctx: ActionsContext) {
             return true;
         } catch (err) {
             state.status = {
-                text: `Failed to save config: ${errorMessage(err)}`,
+                text: `Failed to save config: ${getErrorMessage(err)}`,
                 tone: "error",
             };
             return false;
@@ -357,7 +357,7 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.sync === controller) {
                 state.sync = null;
             }
-            const msg = errorMessage(err);
+            const msg = getErrorMessage(err);
             const isAuthError = isUnauthorizedError(err);
             if (isAuthError) {
                 clearSessionCache();
@@ -403,14 +403,11 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.localOnly) {
                 recomputeFilter(state, ctx.getListHeight(), true);
             }
-            setStatus(
-                `Already local at ${formatShortPath(discoveredPath)}`,
-                "ok",
-            );
+            setStatus(`Already local at ${shortenPath(discoveredPath)}`, "ok");
             return;
         }
 
-        const targetPath = tryGetRepoTargetPath(cloneDirSnapshot, repo);
+        const targetPath = tryGetRepoPath(cloneDirSnapshot, repo);
         if (!targetPath) {
             setStatus(
                 `Refusing unsafe repository path: ${repo.fullName}`,
@@ -460,16 +457,16 @@ export function createUIActions(ctx: ActionsContext) {
                     recomputeFilter(state, ctx.getListHeight(), true);
                 }
             }
-            recordInteraction(repo.fullName, "cloned", clonedPath);
+            trySaveHistoryEntry(repo.fullName, "cloned", clonedPath);
             setStatus(
-                `Cloned ${repo.fullName} → ${formatShortPath(clonedPath)}`,
+                `Cloned ${repo.fullName} → ${shortenPath(clonedPath)}`,
                 "ok",
             );
         } catch (err) {
             if (isSessionStale(opEpoch, cloneController.signal)) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(
-                `Clone failed (${repo.fullName}): ${errorMessage(err)}`,
+                `Clone failed (${repo.fullName}): ${getErrorMessage(err)}`,
                 "error",
             );
         } finally {
@@ -480,7 +477,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
     }
 
-    function reconcileLocalRepo(
+    function refreshLocalRepo(
         repo: StarredRepo,
         cloneDirSnapshot: string,
     ): void {
@@ -556,9 +553,9 @@ export function createUIActions(ctx: ActionsContext) {
         } catch (err) {
             if (isSessionStale(opEpoch, pullController.signal)) return;
             state.busyRepos.delete(repo.fullName);
-            const msg = errorMessage(err);
+            const msg = getErrorMessage(err);
             if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
-                reconcileLocalRepo(repo, cloneDirSnapshot);
+                refreshLocalRepo(repo, cloneDirSnapshot);
             }
             setStatus(`Pull failed (${repo.fullName}): ${msg}`, "error");
         } finally {
@@ -589,16 +586,16 @@ export function createUIActions(ctx: ActionsContext) {
                 targetPath,
             );
             if (state.destroyed) return;
-            reconcileLocalRepo(repo, cloneDirSnapshot);
-            recordInteraction(repo.fullName, "deleted", removed);
+            refreshLocalRepo(repo, cloneDirSnapshot);
+            trySaveHistoryEntry(repo.fullName, "deleted", removed);
             if (isSessionStale(opEpoch)) return;
             state.busyRepos.delete(repo.fullName);
-            setStatus(`Deleted ${formatShortPath(removed)}`, "ok");
+            setStatus(`Deleted ${shortenPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
-            const msg = errorMessage(err);
+            const msg = getErrorMessage(err);
             if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
-                reconcileLocalRepo(repo, cloneDirSnapshot);
+                refreshLocalRepo(repo, cloneDirSnapshot);
             }
             if (isSessionStale(opEpoch)) return;
             state.busyRepos.delete(repo.fullName);
@@ -643,7 +640,7 @@ export function createUIActions(ctx: ActionsContext) {
         void deps
             .openInEditor(localPath, editor, ctx.terminalHooks)
             .then(() => {
-                recordInteraction(repo.fullName, "opened", localPath);
+                trySaveHistoryEntry(repo.fullName, "opened", localPath);
                 if (!isSessionStale(opEpoch)) {
                     setStatus(
                         `Opened ${repo.fullName} in ${editor.label}.`,
@@ -653,9 +650,9 @@ export function createUIActions(ctx: ActionsContext) {
             })
             .catch((err) => {
                 if (state.destroyed) return;
-                const msg = errorMessage(err);
+                const msg = getErrorMessage(err);
                 if (msg.startsWith(DIRECTORY_NOT_FOUND_PREFIX)) {
-                    reconcileLocalRepo(repo, cloneDirSnapshot);
+                    refreshLocalRepo(repo, cloneDirSnapshot);
                 }
                 if (isSessionStale(opEpoch)) {
                     ctx.render();
@@ -677,7 +674,7 @@ export function createUIActions(ctx: ActionsContext) {
         try {
             url = getGitHubRepoUrl(repo);
         } catch (err) {
-            setStatus(errorMessage(err), "error");
+            setStatus(getErrorMessage(err), "error");
             return;
         }
         const opEpoch = sessionEpoch;
@@ -685,7 +682,7 @@ export function createUIActions(ctx: ActionsContext) {
         void deps
             .openInBrowser(url)
             .then(() => {
-                recordInteraction(repo.fullName, "browser");
+                trySaveHistoryEntry(repo.fullName, "browser");
                 if (!isSessionStale(opEpoch)) {
                     setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
                 }
@@ -693,7 +690,7 @@ export function createUIActions(ctx: ActionsContext) {
             .catch((err) => {
                 if (!isSessionStale(opEpoch)) {
                     setStatus(
-                        `Failed to open browser: ${errorMessage(err)}`,
+                        `Failed to open browser: ${getErrorMessage(err)}`,
                         "error",
                     );
                 }
@@ -711,13 +708,13 @@ export function createUIActions(ctx: ActionsContext) {
         if (localPath) {
             state.localRepos.set(repo.fullName, localPath);
             target = localPath;
-            display = formatShortPath(localPath);
+            display = shortenPath(localPath);
         } else {
             try {
                 target = getGitHubRepoUrl(repo);
                 display = target;
             } catch (err) {
-                setStatus(errorMessage(err), "error");
+                setStatus(getErrorMessage(err), "error");
                 return;
             }
         }
@@ -736,7 +733,10 @@ export function createUIActions(ctx: ActionsContext) {
             })
             .catch((err) => {
                 if (!isSessionStale(opEpoch)) {
-                    setStatus(`Failed to copy: ${errorMessage(err)}`, "error");
+                    setStatus(
+                        `Failed to copy: ${getErrorMessage(err)}`,
+                        "error",
+                    );
                 }
             });
     }
@@ -761,7 +761,7 @@ export function createUIActions(ctx: ActionsContext) {
         });
     }
 
-    async function useGhAuth(): Promise<void> {
+    async function loginWithGh(): Promise<void> {
         const cachedToken =
             state.mode.kind === "auth" && !state.mode.checkingGh
                 ? state.mode.ghToken
@@ -794,13 +794,13 @@ export function createUIActions(ctx: ActionsContext) {
             );
         } catch (err) {
             if (isAuthStale(controller)) return;
-            setStatus(`gh login failed: ${errorMessage(err)}`, "error");
+            setStatus(`gh login failed: ${getErrorMessage(err)}`, "error");
         } finally {
             if (authAbort === controller) authAbort = null;
         }
     }
 
-    async function saveVerifiedToken(
+    async function completeTokenLogin(
         token: string,
         controller: AbortController,
         message: (login: string) => string,
@@ -809,7 +809,7 @@ export function createUIActions(ctx: ActionsContext) {
             if (isAuthStale(controller)) {
                 throw new Error("Authentication cancelled");
             }
-            const saved = await deps.authenticateAndSaveToken(
+            const saved = await deps.verifyAndSaveToken(
                 token,
                 controller.signal,
             );
@@ -851,7 +851,7 @@ export function createUIActions(ctx: ActionsContext) {
                 controller.signal,
             );
             if (isAuthStale(controller)) return;
-            await saveVerifiedToken(
+            await completeTokenLogin(
                 token,
                 controller,
                 (login) => `Signed in as @${login} (keychain).`,
@@ -859,7 +859,7 @@ export function createUIActions(ctx: ActionsContext) {
         } catch (err) {
             if (isAuthStale(controller)) return;
             state.status = {
-                text: `Device login failed: ${errorMessage(err)}`,
+                text: `Device login failed: ${getErrorMessage(err)}`,
                 tone: "error",
             };
             ctx.setMode({ kind: "browse" });
@@ -868,7 +868,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
     }
 
-    async function finishPatLogin(rawToken: string): Promise<void> {
+    async function loginWithPat(rawToken: string): Promise<void> {
         const token = rawToken.trim();
         ctx.setMode({ kind: "browse" });
         if (!token) return;
@@ -876,14 +876,14 @@ export function createUIActions(ctx: ActionsContext) {
         const controller = beginAuthAttempt();
         setStatus("Verifying token with GitHub…", "warn");
         try {
-            await saveVerifiedToken(
+            await completeTokenLogin(
                 token,
                 controller,
                 (login) => `Signed in as @${login} (saved to OS Keychain).`,
             );
         } catch (err) {
             if (isAuthStale(controller)) return;
-            setStatus(`Token login failed: ${errorMessage(err)}`, "error");
+            setStatus(`Token login failed: ${getErrorMessage(err)}`, "error");
         } finally {
             if (authAbort === controller) authAbort = null;
         }
@@ -919,7 +919,7 @@ export function createUIActions(ctx: ActionsContext) {
             } catch (err) {
                 if (isAuthStale(controller) || state.session !== null) return;
                 setStatus(
-                    `Signed out, but failed to remove Keychain token: ${errorMessage(err)}`,
+                    `Signed out, but failed to remove Keychain token: ${getErrorMessage(err)}`,
                     "error",
                 );
             } finally {
@@ -940,11 +940,11 @@ export function createUIActions(ctx: ActionsContext) {
                         shallow: state.config.shallow,
                         clientId: state.config.clientId,
                     },
-                    `Clone directory set to ${formatShortPath(cloneDir)}`,
+                    `Clone directory set to ${shortenPath(cloneDir)}`,
                 );
             } catch (err) {
                 state.status = {
-                    text: `Invalid directory: ${errorMessage(err)}`,
+                    text: `Invalid directory: ${getErrorMessage(err)}`,
                     tone: "error",
                 };
             }
@@ -983,9 +983,9 @@ export function createUIActions(ctx: ActionsContext) {
         openSelectedInBrowser,
         copySelected,
         openAuthMenu,
-        useGhAuth,
+        loginWithGh,
         startDeviceFlow,
-        finishPatLogin,
+        loginWithPat,
         signOut,
         saveCloneDir,
         toggleProtocol,

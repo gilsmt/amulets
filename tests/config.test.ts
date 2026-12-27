@@ -13,14 +13,14 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, resolveCloneDir } from "../src/config.ts";
-import { assertContainedPath, expandPath, getCacheDir } from "../src/fs.ts";
+import { assertInDir, expandPath, getCacheDir } from "../src/fs.ts";
 import {
     cloneRepo,
     deleteLocalRepo,
     discoverLocalRepos,
     findLocalRepoPath,
     findLocalRepos,
-    getRepoTargetPath,
+    getRepoPath,
     pullLocalRepo,
 } from "../src/git.ts";
 import {
@@ -71,19 +71,19 @@ describe("config & path safety", () => {
 
     test("rejects traversal and unsafe segments", () => {
         const base = "/tmp/amulets-test-base";
-        expect(() => getRepoTargetPath(base, "..", "etc")).toThrow();
-        expect(() => getRepoTargetPath(base, "owner", "../escape")).toThrow();
-        expect(() => getRepoTargetPath(base, "a/b", "c")).toThrow();
-        expect(() => assertContainedPath(base, base)).toThrow();
-        expect(() => assertContainedPath(base, "/tmp/other")).toThrow();
+        expect(() => getRepoPath(base, "..", "etc")).toThrow();
+        expect(() => getRepoPath(base, "owner", "../escape")).toThrow();
+        expect(() => getRepoPath(base, "a/b", "c")).toThrow();
+        expect(() => assertInDir(base, base)).toThrow();
+        expect(() => assertInDir(base, "/tmp/other")).toThrow();
     });
 
     test("accepts dot-prefixed child names inside the base directory", () => {
         const base = "/tmp/amulets-test-base";
         expect(() =>
-            assertContainedPath(base, join(base, "..cache", "repo")),
+            assertInDir(base, join(base, "..cache", "repo")),
         ).not.toThrow();
-        expect(getRepoTargetPath(base, "..owner", "repo")).toBe(
+        expect(getRepoPath(base, "..owner", "repo")).toBe(
             join(base, "..owner", "repo"),
         );
     });

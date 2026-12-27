@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse, resolve } from "node:path";
-import { expandPath, getXdgDir, writeTextAtomic } from "./fs.ts";
+import { expandPath, getXdgDir, writeFileAtomic } from "./fs.ts";
 
 export interface Config {
     cloneDir: string;
@@ -76,5 +76,5 @@ export function saveConfig(config: Config): void {
         null,
         2,
     )}\n`;
-    writeTextAtomic(getConfigPath(), serialized);
+    writeFileAtomic(getConfigPath(), serialized);
 }

@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
-import { getCacheDir, writeTextAtomic } from "./fs.ts";
+import { getCacheDir, writeFileAtomic } from "./fs.ts";
 import { fetchGitHubJson } from "./github.ts";
 
 export type AuthSource = "env" | "gh" | "keychain";
@@ -108,7 +108,7 @@ function loadSessionCache(): { tokenHash: string; login: string } | null {
 
 function saveSessionCache(token: string, login: string): void {
     try {
-        writeTextAtomic(
+        writeFileAtomic(
             getSessionCachePath(),
             `${JSON.stringify({
                 version: 1,
@@ -210,7 +210,7 @@ export async function fetchViewerLogin(
     return login;
 }
 
-export async function authenticateAndSaveToken(
+export async function verifyAndSaveToken(
     rawToken: string,
     signal?: AbortSignal,
 ): Promise<AuthSession> {

@@ -13,7 +13,7 @@ import {
     cloneRepo,
     deleteLocalRepo,
     findLocalRepos,
-    getRepoTargetPath,
+    getRepoPath,
     pullLocalRepo,
 } from "../src/git.ts";
 import type { StarredRepo } from "../src/github.ts";
@@ -151,7 +151,7 @@ const gitHost = host<GitApp, Act, Reply, Snap>({
     },
     async act(app, a): Promise<Reply> {
         const r = REPOS[a.idx]!;
-        const target = getRepoTargetPath(app.base, r.owner, r.name);
+        const target = getRepoPath(app.base, r.owner, r.name);
         try {
             switch (a.op) {
                 case "clone": {
@@ -236,10 +236,7 @@ const gitHost = host<GitApp, Act, Reply, Snap>({
         }
         const lockFiles: string[] = [];
         for (const r of REPOS) {
-            const gitDir = join(
-                getRepoTargetPath(app.base, r.owner, r.name),
-                ".git",
-            );
+            const gitDir = join(getRepoPath(app.base, r.owner, r.name), ".git");
             if (existsSync(gitDir)) findLocks(gitDir, lockFiles);
         }
         return {
@@ -338,10 +335,7 @@ export default test<Act, null, { git: typeof gitHost }>({
         );
         for (const r of REPOS) {
             const onDisk = existsSync(
-                join(
-                    getRepoTargetPath(w.apps.git.base, r.owner, r.name),
-                    ".git",
-                ),
+                join(getRepoPath(w.apps.git.base, r.owner, r.name), ".git"),
             );
             assert(
                 onDisk === s.local.includes(r.fullName),

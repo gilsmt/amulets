@@ -278,7 +278,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                     base.copiedCount++;
                     return true;
                 },
-                recordHistory: () => [],
+                saveHistoryEntry: () => {},
             },
         });
 

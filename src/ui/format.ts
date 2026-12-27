@@ -1,6 +1,6 @@
 import { bold, dim, fg, link, t, type StyledText } from "@opentui/core";
-import { formatShortPath } from "../fs.ts";
-import { tryGetRepoTargetPath } from "../git.ts";
+import { shortenPath } from "../fs.ts";
+import { tryGetRepoPath } from "../git.ts";
 import { getGitHubRepoUrl, type StarredRepo } from "../github.ts";
 import type { UIState } from "./state.ts";
 import { getSelectedRepo } from "./state.ts";
@@ -33,7 +33,7 @@ interface FormattedPromptBar {
     readonly placeholder: string;
 }
 
-function isNonWhitespaceControlByte(code: number): boolean {
+function isControlChar(code: number): boolean {
     return (
         (code < 0x20 && (code < 0x09 || code > 0x0d)) ||
         (code >= 0x7f && code <= 0x9f)
@@ -67,7 +67,7 @@ function sanitizeRemoteText(str: string): string {
     const stripped = Bun.stripANSI(str);
     let out = "";
     for (let i = 0; i < stripped.length; i++) {
-        if (!isNonWhitespaceControlByte(stripped.charCodeAt(i))) {
+        if (!isControlChar(stripped.charCodeAt(i))) {
             out += stripped[i]!;
         }
     }
@@ -140,7 +140,7 @@ function formatDiskUsage(kb: number | null): string {
     return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB`;
 }
 
-function mutedText(text: string, theme: ThemePalette) {
+function styleMuted(text: string, theme: ThemePalette) {
     return theme.hasSurfaceTint
         ? fg(theme.muted)(text)
         : dim(fg(theme.text)(text));
@@ -170,7 +170,7 @@ export function formatHeader(
     const localPart = `${state.localRepos.size} local`;
     const sortPart =
         state.sortMode !== "starred" ? ` · by ${state.sortMode}` : "";
-    const dirPart = `${formatShortPath(state.config.cloneDir)} (${state.config.protocol})`;
+    const dirPart = `${shortenPath(state.config.cloneDir)} (${state.config.protocol})`;
 
     const leftText = ` amulets · ${userPart}`;
     const rightText = ` ${countPart} ★ · ${localPart}${sortPart} · ${dirPart} `;
@@ -182,7 +182,7 @@ export function formatHeader(
             ? " ".repeat(availableRight - rightMeasured.width)
             : "";
 
-    return t`${bold(fg(theme.accent)(" amulets"))}${mutedText(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}${mutedText(spacer + rightMeasured.text, theme)}`;
+    return t`${bold(fg(theme.accent)(" amulets"))}${styleMuted(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}${styleMuted(spacer + rightMeasured.text, theme)}`;
 }
 
 export function formatRow(
@@ -245,12 +245,12 @@ export function formatRow(
 
     const cursorSpan = isSelected
         ? fg(theme.accent)(cursor)
-        : mutedText(cursor, theme);
+        : styleMuted(cursor, theme);
     const nameSpan = isSelected
         ? bold(fg(theme.text)(nameCol))
         : fg(theme.text)(nameCol);
 
-    return t`${cursorSpan}${fg(markerColor)(marker)}${nameSpan}${mutedText(langCol, theme)}${fg(theme.yellow)(starsCol)}${dim(mutedText(descCol + trailingPad, theme))}`;
+    return t`${cursorSpan}${fg(markerColor)(marker)}${nameSpan}${styleMuted(langCol, theme)}${fg(theme.yellow)(starsCol)}${dim(styleMuted(descCol + trailingPad, theme))}`;
 }
 
 export function formatStaticView(
@@ -259,10 +259,10 @@ export function formatStaticView(
 ): Array<string | StyledText> | null {
     if (state.mode.kind === "auth") {
         const ghLabel = state.mode.checkingGh
-            ? mutedText("checking gh…", theme)
+            ? styleMuted("checking gh…", theme)
             : state.mode.ghToken
               ? fg(theme.green)("gh detected")
-              : mutedText("gh not found", theme);
+              : styleMuted("gh not found", theme);
         const deviceLabel = state.mode.hasClientId
             ? fg(theme.green)("client_id configured")
             : fg(theme.yellow)("set AMULETS_GITHUB_CLIENT_ID");
@@ -277,7 +277,7 @@ export function formatStaticView(
             t`  ${bold(fg(theme.text)("[3 / t]"))} ${fg(theme.text)("Enter Personal Access Token (saved in OS Keychain)")}`,
             t`  ${bold(fg(theme.text)("[4 / x]"))} ${fg(theme.text)("Sign out (remove stored Keychain token)")}`,
             "",
-            t`  ${mutedText("Esc to cancel", theme)}`,
+            t`  ${styleMuted("Esc to cancel", theme)}`,
         ];
     }
 
@@ -290,7 +290,7 @@ export function formatStaticView(
             t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
             t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
             "",
-            t`  ${mutedText("Waiting for browser authorization… (Esc to cancel)", theme)}`,
+            t`  ${styleMuted("Waiting for browser authorization… (Esc to cancel)", theme)}`,
         ];
     }
 
@@ -314,7 +314,7 @@ export function formatStaticView(
                     : state.query.length > 0
                       ? `No starred repositories match "${state.query}"`
                       : "No starred repositories found.";
-        return ["", t`  ${mutedText(message, theme)}`];
+        return ["", t`  ${styleMuted(message, theme)}`];
     }
 
     return null;
@@ -356,15 +356,15 @@ export function formatPromptBar(
             prefix: t`${bold(fg(theme.accent)(" token: "))}`,
             status:
                 tokenLen > 0
-                    ? t`${fg(theme.text)(bullets)}${mutedText(hint, theme)}`
-                    : t`${mutedText("paste or type token (hidden) · ↵ save · esc cancel", theme)}`,
+                    ? t`${fg(theme.text)(bullets)}${styleMuted(hint, theme)}`
+                    : t`${styleMuted("paste or type token (hidden) · ↵ save · esc cancel", theme)}`,
             placeholder: "",
         };
     }
 
     if (state.mode.kind === "confirm-delete") {
         const shortTarget = truncate(
-            formatShortPath(state.mode.targetPath),
+            shortenPath(state.mode.targetPath),
             Math.max(MIN_PROMPT_PREFIX_WIDTH, safeWidth - 36),
         );
         return {
@@ -418,7 +418,7 @@ export function formatPromptBar(
                   ? fg(theme.yellow)(text)
                   : state.status.tone === "error"
                     ? fg(theme.red)(text)
-                    : mutedText(text, theme);
+                    : styleMuted(text, theme);
         return {
             showInput: false,
             prefix,
@@ -476,19 +476,16 @@ export function formatPromptBar(
             MIN_PROMPT_PREFIX_WIDTH,
             available - badges.width,
         );
-        const pathLabel = truncate(
-            ` ● ${formatShortPath(localPath)}`,
-            maxPrefix,
-        );
+        const pathLabel = truncate(` ● ${shortenPath(localPath)}`, maxPrefix);
         return {
             showInput: false,
             prefix,
-            status: t`${fg(theme.green)(pathLabel)}${mutedText(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${githubAction}  ${mutedText("[↵] delete", theme)}`,
+            status: t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${githubAction}  ${styleMuted("[↵] delete", theme)}`,
             placeholder: "",
         };
     }
 
-    const target = tryGetRepoTargetPath(state.config.cloneDir, selected);
+    const target = tryGetRepoPath(state.config.cloneDir, selected);
     if (!target) {
         return {
             showInput: false,
@@ -502,13 +499,13 @@ export function formatPromptBar(
     const available = remaining - (Bun.stringWidth(githubHint) | 0) - 1;
     const badges = fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH));
     const cloneHint = truncate(
-        ` [↵] clone → ${formatShortPath(target)}`,
+        ` [↵] clone → ${shortenPath(target)}`,
         Math.max(MIN_PROMPT_PREFIX_WIDTH, available - badges.width),
     );
     return {
         showInput: false,
         prefix,
-        status: t`${mutedText(cloneHint + badges.text, theme)}  ${githubAction}`,
+        status: t`${styleMuted(cloneHint + badges.text, theme)}  ${githubAction}`,
         placeholder: "",
     };
 }
@@ -554,5 +551,5 @@ export function formatFooter(
         }
     }
 
-    return t`${mutedText(padToWidth(hints, safeWidth, "end"), theme)}`;
+    return t`${styleMuted(padToWidth(hints, safeWidth, "end"), theme)}`;
 }

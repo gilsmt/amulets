@@ -15,7 +15,7 @@ import {
 import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Config } from "./config.ts";
-import { assertContainedPath, expandPath } from "./fs.ts";
+import { assertInDir, expandPath } from "./fs.ts";
 import {
     isSafeGitUrl,
     parseGitHubRepoSlug,
@@ -55,7 +55,7 @@ function lstatExists(targetPath: string): boolean {
 function realpathInDir(realBase: string, targetPath: string): string | null {
     try {
         const real = realpathSync(targetPath);
-        assertContainedPath(realBase, real);
+        assertInDir(realBase, real);
         return real;
     } catch {
         return null;
@@ -269,13 +269,13 @@ function resolveInDir(
     // /tmp and /private/tmp on macOS. Callers enforce real containment below.
     let lexicallyContained = false;
     try {
-        assertContainedPath(base, resolvedTarget);
+        assertInDir(base, resolvedTarget);
         lexicallyContained = true;
     } catch {
         // Retry against realBase below.
     }
     if (!lexicallyContained) {
-        assertContainedPath(realBase, resolvedTarget);
+        assertInDir(realBase, resolvedTarget);
     }
     return { realBase, resolvedTarget };
 }
@@ -291,7 +291,7 @@ function resolveLocalRepo(
     } catch {
         throw new Error(`Directory not found: ${resolvedTarget}`);
     }
-    assertContainedPath(realBase, realTarget);
+    assertInDir(realBase, realTarget);
     if (!isGitRepository(realBase, realTarget)) {
         throw new Error(`Not a git repository: ${realTarget}`);
     }
@@ -351,7 +351,7 @@ async function assertGitPathsInDir(
         } catch {
             throw new Error(`Refusing unresolvable git path: ${rawPath}`);
         }
-        assertContainedPath(realBase, realResolved);
+        assertInDir(realBase, realResolved);
     }
 }
 
@@ -371,7 +371,7 @@ async function readGitHead(
     return head.length > 0 ? head : null;
 }
 
-export function getRepoTargetPath(
+export function getRepoPath(
     cloneDir: string,
     owner: string,
     name: string,
@@ -391,16 +391,16 @@ export function getRepoTargetPath(
     }
     const base = expandPath(cloneDir);
     const target = resolve(base, owner, name);
-    assertContainedPath(base, target);
+    assertInDir(base, target);
     return target;
 }
 
-export function tryGetRepoTargetPath(
+export function tryGetRepoPath(
     cloneDir: string,
     repo: Pick<StarredRepo, "owner" | "name">,
 ): string | null {
     try {
-        return getRepoTargetPath(cloneDir, repo.owner, repo.name);
+        return getRepoPath(cloneDir, repo.owner, repo.name);
     } catch {
         return null;
     }
@@ -524,7 +524,7 @@ export function findLocalRepoPath(
     cloneDir: string,
     repo: Pick<StarredRepo, "owner" | "name">,
 ): string | null {
-    const target = tryGetRepoTargetPath(cloneDir, repo);
+    const target = tryGetRepoPath(cloneDir, repo);
     if (target) {
         try {
             const realBase = realpathSync(expandPath(cloneDir));
@@ -615,7 +615,7 @@ export async function cloneRepo(
         throw new Error("Clone cancelled");
     }
     const base = expandPath(config.cloneDir);
-    const target = getRepoTargetPath(base, repo.owner, repo.name);
+    const target = getRepoPath(base, repo.owner, repo.name);
     if (lstatExists(target)) {
         throw new Error(`Directory already exists: ${target}`);
     }
@@ -627,11 +627,11 @@ export async function cloneRepo(
 
     const ownerDir = dirname(target);
     if (existsSync(base) && existsSync(ownerDir)) {
-        assertContainedPath(realpathSync(base), realpathSync(ownerDir));
+        assertInDir(realpathSync(base), realpathSync(ownerDir));
     }
     mkdirSync(ownerDir, { recursive: true });
     const realBase = realpathSync(base);
-    assertContainedPath(realBase, realpathSync(ownerDir));
+    assertInDir(realBase, realpathSync(ownerDir));
 
     // Clone into a sibling staging dir so killed or failed clones never block target.
     const stagingPath = join(
@@ -648,7 +648,7 @@ export async function cloneRepo(
         try {
             if (existsSync(stagingPath)) {
                 const realStaging = realpathSync(stagingPath);
-                assertContainedPath(realBase, realStaging);
+                assertInDir(realBase, realStaging);
                 await rm(stagingPath, { recursive: true, force: true });
             }
         } catch {
@@ -716,14 +716,14 @@ export async function deleteLocalRepo(
     const parentDir = dirname(resolvedTarget);
     const realParent = realpathSync(parentDir);
     if (realParent !== realBase) {
-        assertContainedPath(realBase, realParent);
+        assertInDir(realBase, realParent);
     }
 
     if (stat.isSymbolicLink()) {
         await rm(resolvedTarget, { force: false });
     } else {
         const realTarget = realpathSync(resolvedTarget);
-        assertContainedPath(realBase, realTarget);
+        assertInDir(realBase, realTarget);
         if (!isGitRepository(realBase, realTarget)) {
             throw new Error(
                 `Refusing to delete non-git directory: ${realTarget}`,

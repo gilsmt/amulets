@@ -19,7 +19,7 @@ import {
 } from "@opentui/core";
 import type { AuthSession } from "../auth.ts";
 import type { Config } from "../config.ts";
-import { formatShortPath } from "../fs.ts";
+import { shortenPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
 import type { StarredRepo } from "../github.ts";
 import { createUIActions, createUIDeps, type UIDeps } from "./actions.ts";
@@ -68,7 +68,7 @@ interface RowCache {
     isEmpty: boolean;
 }
 
-function emptyRowCache(): RowCache {
+function createRowCache(): RowCache {
     return {
         repo: null,
         isSelected: false,
@@ -272,7 +272,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             });
             listBox.add(row);
             rowPool.push(row);
-            rowCache.push(emptyRowCache());
+            rowCache.push(createRowCache());
         }
         while (rowPool.length > height) {
             const removed = rowPool.pop();
@@ -427,7 +427,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         if (next.kind === "filter") {
             promptInput.value = state.query;
         } else if (next.kind === "config-dir") {
-            promptInput.value = formatShortPath(state.config.cloneDir);
+            promptInput.value = shortenPath(state.config.cloneDir);
         }
 
         render();
@@ -539,7 +539,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         if (key.name === "escape") {
             setMode({ kind: "browse" });
         } else if (key.name === "return") {
-            void actions.finishPatLogin(state.mode.token);
+            void actions.loginWithPat(state.mode.token);
         } else if (key.name === "backspace") {
             state.mode = {
                 kind: "auth-pat",
@@ -581,7 +581,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
                 break;
             case "1":
             case "g":
-                void actions.useGhAuth();
+                void actions.loginWithGh();
                 break;
             case "2":
             case "d":

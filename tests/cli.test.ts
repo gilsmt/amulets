@@ -96,8 +96,8 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
             }
             return targetPath;
         },
-        loadHistory: () => history,
-        recordHistory: (entry) => {
+        loadHistoryEntries: () => history,
+        saveHistoryEntry: (entry) => {
             const full: HistoryEntry = {
                 repo: entry.repo,
                 action: entry.action,
@@ -105,10 +105,9 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
                 ...(entry.path ? { path: entry.path } : {}),
             };
             history.unshift(full);
-            return history;
         },
         deleteKeychainToken: async () => true,
-        authenticateAndSaveToken: async (token) => {
+        verifyAndSaveToken: async (token) => {
             savedTokens.push(token);
             return { token, login: "octocat", source: "keychain" };
         },

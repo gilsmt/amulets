@@ -6,7 +6,7 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import type { StyledText } from "@opentui/core";
 import { filterRepos } from "../src/filter.ts";
-import { getRepoTargetPath } from "../src/git.ts";
+import { getRepoPath } from "../src/git.ts";
 import {
     isSafeGitUrl,
     loadStarCache,
@@ -14,7 +14,7 @@ import {
     saveStarCache,
     type StarredRepo,
 } from "../src/github.ts";
-import { loadHistory, recordHistory } from "../src/history.ts";
+import { loadHistoryEntries, saveHistoryEntry } from "../src/history.ts";
 import { parseEditorCommand } from "../src/platform.ts";
 import { formatRow } from "../src/ui/format.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
@@ -207,12 +207,12 @@ const pathSegment = gen.stringOf(
 );
 
 propTest(
-    "getRepoTargetPath stays inside cloneDir as <owner>/<name>",
+    "getRepoPath stays inside cloneDir as <owner>/<name>",
     property(pathSegment, pathSegment, (owner, name, cx) => {
         const base = "/tmp/amulets-clone-root";
         let target: string;
         try {
-            target = getRepoTargetPath(base, owner, name);
+            target = getRepoPath(base, owner, name);
         } catch {
             cx.collect("rejected");
             return;
@@ -326,7 +326,7 @@ propTest(
             for (let i = 0; i < ops.length; i++) {
                 const op = ops[i]!;
                 const at = new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString();
-                recordHistory({ ...op, at });
+                saveHistoryEntry({ ...op, at });
                 const key = op.repo.toLowerCase();
                 const existing = expected.findIndex(
                     (e) => e.repo.toLowerCase() === key,
@@ -338,7 +338,7 @@ propTest(
                         : { repo: op.repo, action: op.action },
                 );
             }
-            const loaded: typeof expected = loadHistory().map((e) =>
+            const loaded: typeof expected = loadHistoryEntries().map((e) =>
                 e.path !== undefined
                     ? { repo: e.repo, action: e.action, path: e.path }
                     : { repo: e.repo, action: e.action },

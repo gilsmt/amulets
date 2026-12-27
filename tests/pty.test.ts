@@ -127,7 +127,7 @@ try {
             discoverLocalRepos: () => new Map(),
             saveConfig: () => {},
             readGhToken: async () => null,
-            recordHistory: () => [],
+            saveHistoryEntry: () => {},
         },
         onExit: () => {
             renderer.destroy();

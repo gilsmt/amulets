@@ -5,9 +5,9 @@ import { join } from "node:path";
 import {
     formatHistoryLine,
     getHistoryPath,
-    loadHistory,
+    loadHistoryEntries,
     MAX_HISTORY_ENTRIES,
-    recordHistory,
+    saveHistoryEntry,
 } from "../src/history.ts";
 
 describe("history", () => {
@@ -29,11 +29,11 @@ describe("history", () => {
     });
 
     test("returns empty list when history file is missing or corrupt", () => {
-        expect(loadHistory()).toEqual([]);
+        expect(loadHistoryEntries()).toEqual([]);
         const path = getHistoryPath();
         mkdirSync(join(stateHome, "amulets"), { recursive: true });
         writeFileSync(path, "{bad json", "utf8");
-        expect(loadHistory()).toEqual([]);
+        expect(loadHistoryEntries()).toEqual([]);
     });
 
     test("drops malformed entries, omits empty paths, deduplicates, and caps on load", () => {
@@ -90,7 +90,7 @@ describe("history", () => {
             "utf8",
         );
 
-        const loaded = loadHistory();
+        const loaded = loadHistoryEntries();
         expect(loaded.length).toBe(MAX_HISTORY_ENTRIES);
         expect(loaded.slice(0, 3)).toEqual([
             {
@@ -113,25 +113,25 @@ describe("history", () => {
     });
 
     test("prepends newest first, deduplicates case-insensitively, and caps entries", () => {
-        recordHistory({
+        saveHistoryEntry({
             repo: "Acme/Widget",
             action: "cloned",
             path: "/tmp/widget",
             at: "2026-12-20T18:00:00.000Z",
         });
-        recordHistory({
+        saveHistoryEntry({
             repo: "other/repo",
             action: "browser",
             at: "2026-12-20T18:01:00.000Z",
         });
-        recordHistory({
+        saveHistoryEntry({
             repo: "acme/widget",
             action: "opened",
             path: "/tmp/widget",
             at: "2026-12-20T18:02:00.000Z",
         });
 
-        expect(loadHistory()).toEqual([
+        expect(loadHistoryEntries()).toEqual([
             {
                 repo: "acme/widget",
                 action: "opened",
@@ -146,14 +146,14 @@ describe("history", () => {
         ]);
 
         for (let i = 0; i < MAX_HISTORY_ENTRIES + 5; i++) {
-            recordHistory({
+            saveHistoryEntry({
                 repo: `org/repo-${i}`,
                 action: "browser",
                 at: "2026-12-20T19:00:00.000Z",
             });
         }
-        expect(loadHistory().length).toBe(MAX_HISTORY_ENTRIES);
-        expect(loadHistory()[0]?.repo).toBe(
+        expect(loadHistoryEntries().length).toBe(MAX_HISTORY_ENTRIES);
+        expect(loadHistoryEntries()[0]?.repo).toBe(
             `org/repo-${MAX_HISTORY_ENTRIES + 4}`,
         );
     });
