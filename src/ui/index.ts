@@ -757,10 +757,6 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         }
     };
 
-    const onPalette = (colors: TerminalColors) => {
-        applyTheme(colors);
-    };
-
     const scrollAccel = new MacOSScrollAccel({
         A: 0.65,
         tau: 3.5,
@@ -835,7 +831,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     renderer.keyInput.on("keypress", onKeyPress);
     renderer.keyInput.on("paste", onPaste);
     renderer.on("resize", render);
-    renderer.on(CliRenderEvents.PALETTE, onPalette);
+    renderer.on(CliRenderEvents.PALETTE, applyTheme);
 
     const cleanup = () => {
         if (state.destroyed) return;
@@ -853,7 +849,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         renderer.keyInput.off("keypress", onKeyPress);
         renderer.keyInput.off("paste", onPaste);
         renderer.off("resize", render);
-        renderer.off(CliRenderEvents.PALETTE, onPalette);
+        renderer.off(CliRenderEvents.PALETTE, applyTheme);
         promptInput.off(InputRenderableEvents.INPUT, onInputChange);
         promptInput.off(InputRenderableEvents.ENTER, onInputEnter);
         root.onMouseScroll = undefined;

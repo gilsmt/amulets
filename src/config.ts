@@ -32,37 +32,36 @@ export function loadConfig(): Config {
         clientId: undefined,
     };
 
+    let raw: unknown;
     try {
-        const raw: unknown = JSON.parse(readFileSync(getConfigPath(), "utf8"));
-        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-            return fallback;
-        }
-        const {
-            cloneDir: rawCloneDir,
-            protocol,
-            shallow,
-            clientId: rawClientId,
-        } = raw as Record<string, unknown>;
-        let cloneDir = fallback.cloneDir;
-        if (typeof rawCloneDir === "string" && rawCloneDir.trim().length > 0) {
-            try {
-                cloneDir = resolveCloneDir(rawCloneDir);
-            } catch {
-                // Keep default cloneDir if the saved path is invalid or a filesystem root.
-            }
-        }
-        return {
-            cloneDir,
-            protocol: protocol === "ssh" ? "ssh" : "https",
-            shallow: shallow === true,
-            clientId:
-                typeof rawClientId === "string" && rawClientId.trim().length > 0
-                    ? rawClientId.trim()
-                    : undefined,
-        };
+        raw = JSON.parse(readFileSync(getConfigPath(), "utf8"));
     } catch {
         return fallback;
     }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return fallback;
+    }
+
+    const data = raw as Record<string, unknown>;
+    let cloneDir = fallback.cloneDir;
+    if (typeof data.cloneDir === "string" && data.cloneDir.trim().length > 0) {
+        try {
+            cloneDir = resolveCloneDir(String(data.cloneDir));
+        } catch {
+            // Keep default cloneDir if the saved path is invalid or a filesystem root.
+        }
+    }
+    const clientId =
+        typeof data.clientId === "string" && data.clientId.trim().length > 0
+            ? String(data.clientId).trim()
+            : undefined;
+
+    return {
+        cloneDir,
+        protocol: data.protocol === "ssh" ? "ssh" : "https",
+        shallow: data.shallow === true,
+        clientId,
+    };
 }
 
 export function saveConfig(config: Config): void {

@@ -217,12 +217,8 @@ class DefaultCliDeps implements CliDeps {
     };
     launchUI: (opts: UILaunchOptions) => Promise<void>;
 
-    constructor(launchUI?: (opts: UILaunchOptions) => Promise<void>) {
-        this.launchUI =
-            launchUI ??
-            (async () => {
-                throw new Error("TUI launcher not configured.");
-            });
+    constructor(launchUI: (opts: UILaunchOptions) => Promise<void>) {
+        this.launchUI = launchUI;
     }
 
     get isStdinTTY(): boolean {
@@ -233,8 +229,6 @@ class DefaultCliDeps implements CliDeps {
         return Boolean(process.stdout.isTTY);
     }
 }
-
-const defaultCliDeps: CliDeps = new DefaultCliDeps();
 
 function writeJson(deps: CliDeps, payload: unknown): void {
     deps.writeStdout(`${JSON.stringify(payload, null, 2)}\n`);
@@ -250,25 +244,8 @@ function requireSingleRepoArg(
             `Expected one <owner/repo> argument.\n  Example: ${example}`,
         );
     }
-    return parseRepoSlug(positionals[0], command);
-}
-
-function missingValueError(flag: string, example: string): Error {
-    return new Error(`Missing value for ${flag}. Example: ${example}`);
-}
-
-function unauthenticatedError(): Error {
-    return new Error(
-        "Not authenticated. Run `amulets --login`, run `gh auth login`, or set GITHUB_TOKEN / GH_TOKEN.",
-    );
-}
-
-function parseRepoSlug(
-    raw: string,
-    command: "clone" | "path" | "rm",
-): { owner: string; name: string; fullName: string } {
-    const trimmed = raw.trim();
-    const parts = trimmed.split("/");
+    const raw = positionals[0];
+    const parts = raw.trim().split("/");
     const [owner, name] = parts;
     if (parts.length !== 2 || !owner || !name) {
         throw new Error(
@@ -279,6 +256,16 @@ function parseRepoSlug(
         throw new Error(`Invalid GitHub repository: ${owner}/${name}`);
     }
     return { owner, name, fullName: `${owner}/${name}` };
+}
+
+function missingValueError(flag: string, example: string): Error {
+    return new Error(`Missing value for ${flag}. Example: ${example}`);
+}
+
+function unauthenticatedError(): Error {
+    return new Error(
+        "Not authenticated. Run `amulets --login`, run `gh auth login`, or set GITHUB_TOKEN / GH_TOKEN.",
+    );
 }
 
 async function readSecretLine(promptLabel: string): Promise<string> {
@@ -763,10 +750,7 @@ export function createCliDeps(
     return new DefaultCliDeps(launchUI);
 }
 
-export async function runCli(
-    argv: string[],
-    deps: CliDeps = defaultCliDeps,
-): Promise<number> {
+export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     const first = argv[0];
     if (first === "clone") return runCloneCommand(argv.slice(1), deps);
     if (first === "path") return runPathCommand(argv.slice(1), deps);

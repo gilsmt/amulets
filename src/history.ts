@@ -52,28 +52,29 @@ export function getHistoryPath(): string {
 }
 
 export function loadHistoryEntries(): HistoryEntry[] {
+    let raw: unknown;
     try {
-        const raw: unknown = JSON.parse(readFileSync(getHistoryPath(), "utf8"));
-        if (typeof raw !== "object" || raw === null) return [];
-        const { version, entries: rawEntries } = raw as Record<string, unknown>;
-        if (version !== 1 || !Array.isArray(rawEntries)) {
-            return [];
-        }
-        const entries: HistoryEntry[] = [];
-        const seen = new Set<string>();
-        for (const item of rawEntries) {
-            if (entries.length >= MAX_HISTORY_ENTRIES) break;
-            const entry = parseHistoryEntry(item);
-            if (!entry) continue;
-            const key = entry.repo.toLowerCase();
-            if (seen.has(key)) continue;
-            seen.add(key);
-            entries.push(entry);
-        }
-        return entries;
+        raw = JSON.parse(readFileSync(getHistoryPath(), "utf8"));
     } catch {
         return [];
     }
+    if (typeof raw !== "object" || raw === null) return [];
+
+    const data = raw as Record<string, unknown>;
+    if (data.version !== 1 || !Array.isArray(data.entries)) return [];
+
+    const entries: HistoryEntry[] = [];
+    const seen = new Set<string>();
+    for (const item of data.entries) {
+        if (entries.length >= MAX_HISTORY_ENTRIES) break;
+        const entry = parseHistoryEntry(item);
+        if (!entry) continue;
+        const key = entry.repo.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        entries.push(entry);
+    }
+    return entries;
 }
 
 export function saveHistoryEntry(entry: {

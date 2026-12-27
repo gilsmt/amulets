@@ -227,29 +227,29 @@ export async function verifyAndSaveToken(
 export async function resolveAuthSession(
     options: ResolveAuthSessionOptions = {},
 ): Promise<AuthSession | null> {
-    const getEnv = options.readEnvToken ?? readEnvToken;
-    const getKeychain = options.readKeychainToken ?? readKeychainToken;
-    const getGh = options.readGhToken ?? readGhToken;
-    const verifyLogin = options.fetchViewerLogin ?? fetchViewerLogin;
     const cached = loadSessionCache();
-
     const candidates: Array<{
         source: AuthSource;
-        get: () => Promise<string | null>;
+        readToken: () => string | null | Promise<string | null>;
     }> = [
-        { source: "env", get: async () => getEnv() },
-        { source: "keychain", get: getKeychain },
-        { source: "gh", get: getGh },
+        { source: "env", readToken: options.readEnvToken ?? readEnvToken },
+        {
+            source: "keychain",
+            readToken: options.readKeychainToken ?? readKeychainToken,
+        },
+        { source: "gh", readToken: options.readGhToken ?? readGhToken },
     ];
 
     for (const candidate of candidates) {
-        const token = await candidate.get();
+        const token = await candidate.readToken();
         if (!token) continue;
         if (cached && cached.tokenHash === hashToken(token)) {
             return { token, login: cached.login, source: candidate.source };
         }
         try {
-            const login = await verifyLogin(token);
+            const login = await (options.fetchViewerLogin ?? fetchViewerLogin)(
+                token,
+            );
             saveSessionCache(token, login);
             return { token, login, source: candidate.source };
         } catch {

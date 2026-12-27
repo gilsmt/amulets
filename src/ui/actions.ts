@@ -105,7 +105,7 @@ export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
         pollDeviceToken,
         deleteKeychainToken,
         resolveClientId,
-        detectEditor: () => detectEditor(),
+        detectEditor,
         openInEditor,
         openInBrowser,
         copyToClipboard: async () => false,
