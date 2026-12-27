@@ -703,10 +703,13 @@ export function createUIActions(ctx: ActionsContext) {
     function copySelected(): void {
         const repo = getSelectedRepo(state);
         if (!repo) return;
-        const localPath = state.localRepos.get(repo.fullName);
+        const localPath =
+            state.localRepos.get(repo.fullName) ??
+            deps.findLocalRepoPath(state.config.cloneDir, repo);
         let target: string;
         let display: string;
         if (localPath) {
+            state.localRepos.set(repo.fullName, localPath);
             target = localPath;
             display = formatShortPath(localPath);
         } else {
