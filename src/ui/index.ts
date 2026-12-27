@@ -694,6 +694,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             void actions.cloneOrRequestDelete();
         } else if (key.name === "/" || key.sequence === "/") {
             key.stopPropagation();
+            state.status = null;
             setMode({ kind: "filter" });
         } else if (key.name === "l") {
             key.stopPropagation();

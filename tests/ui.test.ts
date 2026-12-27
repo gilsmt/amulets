@@ -1427,4 +1427,61 @@ describe("amulets TUI", () => {
             },
         );
     });
+
+    test("entering filter mode clears stale status banners so matched repo actions remain visible", async () => {
+        const clock = new ManualClock();
+        await withUI(
+            {
+                width: 110,
+                height: 12,
+                clock,
+                repos: makeRepos(3),
+                deps: {
+                    copyToClipboard: async () => true,
+                },
+            },
+            async ({ setup, ui }) => {
+                setup.mockInput.pressKey("y");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Copied https://github.com/org-0/repo-0",
+                );
+
+                setup.mockInput.pressKey("/");
+                await setup.renderOnce();
+                await setup.mockInput.typeText("special target");
+                await setup.renderOnce();
+                setup.mockInput.pressEnter();
+                await setup.renderOnce();
+
+                expect(ui.getState().mode).toBe("browse");
+                const filteredFrame = setup.captureCharFrame();
+                expect(filteredFrame).not.toContain(
+                    "Copied https://github.com/org-0/repo-0",
+                );
+                expect(filteredFrame).toContain("org-2/repo-2");
+                expect(filteredFrame).toContain("[o] github");
+
+                setup.mockInput.pressKey("y");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Copied https://github.com/org-2/repo-2",
+                );
+
+                setup.mockInput.pressKey("/");
+                await setup.renderOnce();
+                setup.mockInput.pressEscape();
+                clock.advance(60);
+                await setup.renderOnce();
+
+                const cancelledFrame = setup.captureCharFrame();
+                expect(cancelledFrame).not.toContain(
+                    "Copied https://github.com/org-2/repo-2",
+                );
+                expect(cancelledFrame).toContain("[o] github");
+            },
+        );
+    });
 });
