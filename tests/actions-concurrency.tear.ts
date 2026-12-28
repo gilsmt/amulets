@@ -91,6 +91,7 @@ type Act =
     | { op: "cloneOrDelete" }
     | { op: "confirmDelete" }
     | { op: "pull" }
+    | { op: "cancelGitOps" }
     | { op: "openEditor" }
     | { op: "copy" }
     | { op: "switchDir"; dir: string }
@@ -350,6 +351,9 @@ const actionsHost = host<ActionsHostApp, Act, null, Snap>({
             case "pull":
                 void app.actions.pullSelected();
                 break;
+            case "cancelGitOps":
+                app.actions.cancelActiveGitOps();
+                break;
             case "openEditor":
                 app.actions.openSelectedInEditor();
                 break;
@@ -543,6 +547,9 @@ export default test<Act, Record<string, never>, { app: typeof actionsHost }>({
         if (s.hasSession) {
             list.push(choice({ op: "startSync" }, 2));
             list.push(choice({ op: "signOut" }, 2));
+        }
+        if (s.pendingClones > 0 || s.pendingPulls > 0) {
+            list.push(choice({ op: "cancelGitOps" }, 2));
         }
         if (s.pendingClones > 0) {
             list.push(

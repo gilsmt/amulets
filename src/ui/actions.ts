@@ -124,6 +124,7 @@ export function createUIActions(ctx: ActionsContext) {
         promise: Promise<string | null>;
     } | null = null;
     let sessionAbort = new AbortController();
+    const gitOps = new Map<string, AbortController>();
     let statusEpoch = 0;
     let statusTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
@@ -199,8 +200,32 @@ export function createUIActions(ctx: ActionsContext) {
     function resetSessionOps(): void {
         sessionAbort.abort();
         sessionAbort = new AbortController();
+        gitOps.clear();
         cancelSync();
         state.busyRepos.clear();
+    }
+
+    function cancelActiveGitOps(): boolean {
+        if (gitOps.size === 0) return false;
+        const count = gitOps.size;
+        let firstRepo = "";
+        const controllers: AbortController[] = [];
+        for (const [fullName, controller] of gitOps) {
+            if (firstRepo.length === 0) firstRepo = fullName;
+            state.busyRepos.delete(fullName);
+            controllers.push(controller);
+        }
+        gitOps.clear();
+        for (const controller of controllers) {
+            controller.abort();
+        }
+        setStatus(
+            count === 1
+                ? `Cancelled ${firstRepo}.`
+                : `Cancelled ${count} active operations.`,
+            "normal",
+        );
+        return true;
     }
 
     function dismissStaleDeleteConfirm(): void {
@@ -447,8 +472,13 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
-        const signal = sessionAbort.signal;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([
+            sessionAbort.signal,
+            controller.signal,
+        ]);
         clearStatus();
+        gitOps.set(repo.fullName, controller);
         state.busyRepos.set(repo.fullName, `Cloning ${repo.fullName}…`);
         ctx.render();
 
@@ -506,6 +536,9 @@ export function createUIActions(ctx: ActionsContext) {
                 "error",
             );
         } finally {
+            if (gitOps.get(repo.fullName) === controller) {
+                gitOps.delete(repo.fullName);
+            }
             if (!signal.aborted && state.busyRepos.delete(repo.fullName)) {
                 ctx.render();
             }
@@ -552,8 +585,13 @@ export function createUIActions(ctx: ActionsContext) {
         }
         state.localRepos.set(repo.fullName, localPath);
 
-        const signal = sessionAbort.signal;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([
+            sessionAbort.signal,
+            controller.signal,
+        ]);
         clearStatus();
+        gitOps.set(repo.fullName, controller);
         state.busyRepos.set(repo.fullName, `Pulling ${repo.fullName}…`);
         ctx.render();
 
@@ -601,6 +639,9 @@ export function createUIActions(ctx: ActionsContext) {
                 "error",
             );
         } finally {
+            if (gitOps.get(repo.fullName) === controller) {
+                gitOps.delete(repo.fullName);
+            }
             if (!signal.aborted && state.busyRepos.delete(repo.fullName)) {
                 ctx.render();
             }
@@ -1041,6 +1082,7 @@ export function createUIActions(ctx: ActionsContext) {
         cancelStatusTimer();
         pendingAuthGhCheck = null;
         sessionAbort.abort();
+        gitOps.clear();
         cancelSync();
         cancelPendingAuth();
     }
@@ -1050,6 +1092,7 @@ export function createUIActions(ctx: ActionsContext) {
         clearStatus,
         setStatus,
         cancelPendingAuth,
+        cancelActiveGitOps,
         startSync,
         cloneOrRequestDelete,
         pullSelected,

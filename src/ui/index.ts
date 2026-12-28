@@ -417,6 +417,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     }
 
     function requestExit(): void {
+        if (actions.cancelActiveGitOps()) return;
         actions.abortAll();
         if (options.onExit) {
             options.onExit();
@@ -628,6 +629,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             requestExit();
         } else if (key.name === "escape") {
             key.stopPropagation();
+            if (actions.cancelActiveGitOps()) return;
             if (state.query.length > 0 || state.localOnly) {
                 state.query = "";
                 state.localOnly = false;

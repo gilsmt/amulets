@@ -104,7 +104,7 @@ amulets --logout                 # Remove stored Keychain token
 | `c`              | Configure clone directory                                                        |
 | `p`              | Toggle clone protocol (`https` / `ssh`)                                          |
 | `a`              | Authentication menu                                                              |
-| `q` / `Esc`      | Quit (`Esc` clears an active filter first)                                       |
+| `q` / `Esc`      | Cancel active clone/pull first, then quit (`Esc` also clears an active filter)   |
 
 ## Performance
 

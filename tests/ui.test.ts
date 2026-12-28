@@ -1705,4 +1705,113 @@ describe("amulets TUI", () => {
             },
         );
     });
+
+    test("q, Esc, and Ctrl-C cancel active clone/pull before quitting", async () => {
+        const clock = new ManualClock();
+        let exited = 0;
+        let cloneSignal: AbortSignal | undefined;
+        let pullSignal: AbortSignal | undefined;
+
+        await withUI(
+            {
+                width: 90,
+                clock,
+                exitOnCtrlC: false,
+                repos: makeRepos(2),
+                local: new Map([
+                    ["org-1/repo-1", `${DEFAULT_CLONE_DIR}/org-1/repo-1`],
+                ]),
+                initialQuery: "repo",
+                onExit: () => {
+                    exited++;
+                },
+                deps: {
+                    cloneRepo: (_repo, _cfg, _onProgress, _token, signal) => {
+                        cloneSignal = signal;
+                        return new Promise<string>((_resolve, reject) => {
+                            signal?.addEventListener("abort", () => {
+                                reject(new Error("Clone cancelled"));
+                            });
+                        });
+                    },
+                    pullLocalRepo: (
+                        _cloneDir,
+                        _targetPath,
+                        _onProgress,
+                        _token,
+                        signal,
+                    ) => {
+                        pullSignal = signal;
+                        return new Promise<"updated" | "up-to-date">(
+                            (_resolve, reject) => {
+                                signal?.addEventListener("abort", () => {
+                                    reject(new Error("Pull cancelled"));
+                                });
+                            },
+                        );
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                // Start cloning repo-0 while filter "repo" is active.
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(cloneSignal?.aborted).toBe(false);
+
+                // First Esc cancels the clone without clearing the filter or exiting.
+                setup.mockInput.pressEscape();
+                clock.advance(60);
+                await flushAsync();
+                await setup.renderOnce();
+                expect(cloneSignal?.aborted).toBe(true);
+                expect(exited).toBe(0);
+                expect(ui.getState().query).toBe("repo");
+                expect(setup.captureCharFrame()).toContain(
+                    "Cancelled org-0/repo-0.",
+                );
+
+                // Second Esc clears the active filter without exiting.
+                setup.mockInput.pressEscape();
+                clock.advance(60);
+                await setup.renderOnce();
+                expect(ui.getState().query).toBe("");
+                expect(exited).toBe(0);
+
+                // Start cloning again; first q cancels it, second q exits.
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(cloneSignal?.aborted).toBe(false);
+
+                setup.mockInput.pressKey("q");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(cloneSignal?.aborted).toBe(true);
+                expect(exited).toBe(0);
+                expect(setup.captureCharFrame()).toContain(
+                    "Cancelled org-0/repo-0.",
+                );
+
+                // Move to cloned repo-1, start pull; first Ctrl-C cancels it, second exits.
+                setup.mockInput.pressKey("j");
+                setup.mockInput.pressKey("u");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(pullSignal?.aborted).toBe(false);
+
+                setup.mockInput.pressCtrlC();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(pullSignal?.aborted).toBe(true);
+                expect(exited).toBe(0);
+                expect(setup.captureCharFrame()).toContain(
+                    "Cancelled org-1/repo-1.",
+                );
+
+                setup.mockInput.pressCtrlC();
+                expect(exited).toBe(1);
+            },
+        );
+    });
 });
