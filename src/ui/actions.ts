@@ -630,13 +630,20 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.destroyed) return;
             refreshLocalRepo(repo, cloneDirSnapshot);
             trySaveHistoryEntry(repo.fullName, "deleted", removed);
-            if (signal.aborted) return;
+            if (signal.aborted) {
+                ctx.render();
+                return;
+            }
             state.busyRepos.delete(repo.fullName);
             setStatus(`Deleted ${shortenPath(removed)}`, "ok");
         } catch (err) {
             if (state.destroyed) return;
             if (err instanceof DirectoryNotFoundError) {
                 refreshLocalRepo(repo, cloneDirSnapshot);
+                if (signal.aborted) {
+                    ctx.render();
+                    return;
+                }
             }
             if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
@@ -656,9 +663,9 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
         const cloneDirSnapshot = state.config.cloneDir;
+        const trackedLocal = state.localRepos.get(repo.fullName);
         const localPath =
-            state.localRepos.get(repo.fullName) ??
-            deps.findLocalRepoPath(cloneDirSnapshot, repo);
+            trackedLocal ?? deps.findLocalRepoPath(cloneDirSnapshot, repo);
         if (!localPath) {
             setStatus(
                 `Clone ${repo.fullName} first (press enter/space).`,
@@ -666,11 +673,17 @@ export function createUIActions(ctx: ActionsContext) {
             );
             return;
         }
-        state.localRepos.set(repo.fullName, localPath);
+        const discoveredLocal = !trackedLocal;
+        if (discoveredLocal) {
+            state.localRepos.set(repo.fullName, localPath);
+        }
         const editor = ctx.primaryEditor;
         if (!editor) {
             setStatus("No editor found. Set $VISUAL or $EDITOR.", "error");
             return;
+        }
+        if (discoveredLocal) {
+            ctx.render();
         }
         if (editor.isTerminal) {
             if (terminalHandoffActive) return;
@@ -743,13 +756,17 @@ export function createUIActions(ctx: ActionsContext) {
     function copySelected(): void {
         const repo = getSelectedRepo(state);
         if (!repo) return;
+        const trackedLocal = state.localRepos.get(repo.fullName);
         const localPath =
-            state.localRepos.get(repo.fullName) ??
+            trackedLocal ??
             deps.findLocalRepoPath(state.config.cloneDir, repo, false);
         let target: string;
         let display: string;
         if (localPath) {
-            state.localRepos.set(repo.fullName, localPath);
+            if (!trackedLocal) {
+                state.localRepos.set(repo.fullName, localPath);
+                ctx.render();
+            }
             target = localPath;
             display = shortenPath(localPath);
         } else {
