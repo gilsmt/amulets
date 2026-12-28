@@ -1,2 +1,8 @@
 # Enforce Unix newlines
 * text=auto eol=lf
+
+# Binary assets
+*.png binary
+
+# Generated lockfiles
+bun.lock linguist-generated=true
