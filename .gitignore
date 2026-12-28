@@ -2,9 +2,9 @@
 node_modules
 
 # output
-out
 dist
 *.tgz
+*.bun-build
 
 # code coverage
 coverage
@@ -12,24 +12,22 @@ coverage
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+*.log
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
 
 # caches
-.eslintcache
 .cache
 *.tsbuildinfo
+
+# Tear failure logs
+.tear-failures/
 
 # IntelliJ based IDEs
 .idea
 
-# Finder (MacOS) folder config
+# Finder (macOS) folder config
 .DS_Store
-.tear-failures/
