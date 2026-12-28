@@ -6,12 +6,8 @@ import {
     MacOSScrollAccel,
     MouseButton,
     TextRenderable,
-    createClipboard,
-    createHostClipboard,
-    createRendererClipboardAdapter,
     decodePasteBytes,
     type CliRenderer,
-    type ClipboardService,
     type KeyEvent,
     type MouseEvent,
     type PasteEvent,
@@ -23,6 +19,7 @@ import { shortenPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
 import type { StarredRepo } from "../github.ts";
 import { createUIActions, createUIDeps, type UIDeps } from "./actions.ts";
+import { createClipboardWriter } from "./clipboard.ts";
 import {
     MIN_LAYOUT_WIDTH,
     formatFooter,
@@ -91,28 +88,10 @@ function resetRowCache(cache: RowCache): void {
     cache.isEmpty = false;
 }
 
-const CLIPBOARD_TIMEOUT_MS = 2_000;
-
 export function mountUI(renderer: CliRenderer, options: UIOptions) {
-    let clipboard: ClipboardService | null = null;
-    const defaultCopyToClipboard = async (text: string): Promise<boolean> => {
-        if (state.destroyed) return false;
-        if (!clipboard) {
-            clipboard = createClipboard({
-                host: createHostClipboard({ timeoutMs: CLIPBOARD_TIMEOUT_MS }),
-                terminal: createRendererClipboardAdapter(renderer),
-            });
-        }
-        const result = await clipboard.writeText(text, {
-            destination: "best-available",
-        });
-        return (
-            result.host.status === "written" ||
-            result.terminal.status === "attempted"
-        );
-    };
+    const clipboard = createClipboardWriter(renderer);
     const deps = createUIDeps({
-        copyToClipboard: defaultCopyToClipboard,
+        copyToClipboard: clipboard.writeText,
         ...options.deps,
     });
     const primaryEditor = deps.detectEditor();
@@ -840,11 +819,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             state.mode = { kind: "browse" };
         }
         actions.abortAll();
-        const activeClipboard = clipboard;
-        clipboard = null;
-        if (activeClipboard) {
-            void activeClipboard.dispose().catch(() => {});
-        }
+        clipboard.dispose();
         renderer.off("destroy", cleanup);
         renderer.keyInput.off("keypress", onKeyPress);
         renderer.keyInput.off("paste", onPaste);

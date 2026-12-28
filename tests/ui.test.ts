@@ -8,6 +8,7 @@ import type { AuthSession } from "../src/auth.ts";
 import { DirectoryNotFoundError } from "../src/fs.ts";
 import type { StarredRepo } from "../src/github.ts";
 import type { UIDeps } from "../src/ui/actions.ts";
+import { createClipboardWriter } from "../src/ui/clipboard.ts";
 import {
     formatPromptBar,
     formatRow,
@@ -1469,6 +1470,11 @@ describe("amulets TUI", () => {
                 expect(setup.captureCharFrame()).toContain(
                     "Copied https://github.com/org-0/repo-0",
                 );
+
+                const writer = createClipboardWriter(setup.renderer);
+                writer.dispose();
+                expect(await writer.writeText("after-dispose")).toBe(false);
+                expect(oscCalls).toEqual(["https://github.com/org-0/repo-0"]);
             },
         );
     });
