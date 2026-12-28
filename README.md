@@ -111,10 +111,10 @@ amulets --logout                 # Remove stored Keychain token
 | Metric                            | Result                                           |
 | --------------------------------- | ------------------------------------------------ |
 | CLI startup (p50)                 | ~8.1 ms                                          |
-| Interactive TUI first frame (p50) | ~27 ms                                           |
-| Peak memory                       | ~23 MiB                                          |
-| Filter 5,000 repositories         | ~0.1–0.3 ms                                      |
-| Load 5,000 repositories           | ~3.6 ms                                          |
+| Interactive TUI first frame (p50) | ~30 ms                                           |
+| Peak memory                       | ~22 MiB                                          |
+| Filter 5,000 repositories         | ~0.2 ms                                          |
+| Load 5,000 repositories           | ~4.0 ms                                          |
 | Format 50 visible rows (120 cols) | ~20 µs (ASCII) / ~229 µs (emoji)                 |
 | Size (`.tar.gz`)                  | 23.3 MiB (macOS arm64) / 25–33 MiB (x64 & Linux) |
 
