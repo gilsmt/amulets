@@ -2052,4 +2052,70 @@ describe("amulets TUI", () => {
             },
         );
     });
+
+    test("treats star cache write failures as best-effort during cold and warm sync", async () => {
+        const initial = makeRepos(2);
+        const fresh: StarredRepo[] = [
+            {
+                ...initial[0]!,
+                fullName: "new-org/fresh-star",
+                owner: "new-org",
+                name: "fresh-star",
+            },
+            ...initial,
+        ];
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                repos: [],
+                refreshOnStart: true,
+                deps: {
+                    fetchStarredRepos: async () => ({
+                        repos: fresh,
+                        totalCount: fresh.length,
+                    }),
+                    saveStarCache: () => {
+                        throw new Error("EROFS: read-only file system");
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                await flushAsync();
+                await setup.renderOnce();
+                expect(ui.getState().totalRepos).toBe(3);
+                const coldFrame = setup.captureCharFrame();
+                expect(coldFrame).toContain("Synced 3 starred repositories.");
+                expect(coldFrame).not.toContain("Sync failed:");
+            },
+        );
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                repos: initial,
+                refreshOnStart: true,
+                deps: {
+                    fetchStarredRepos: async () => ({
+                        repos: fresh,
+                        totalCount: fresh.length,
+                    }),
+                    saveStarCache: () => {
+                        throw new Error("EROFS: read-only file system");
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                await flushAsync();
+                await setup.renderOnce();
+                expect(ui.getState().totalRepos).toBe(3);
+                const warmFrame = setup.captureCharFrame();
+                expect(warmFrame).toContain("new-org/fresh-star");
+                expect(warmFrame).not.toContain("Using cached stars");
+                expect(warmFrame).not.toContain("Sync failed:");
+            },
+        );
+    });
 });

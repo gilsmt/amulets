@@ -406,11 +406,15 @@ export function createUIActions(ctx: ActionsContext) {
                 prevSelectedFullName,
             );
             dismissStaleDeleteConfirm();
-            deps.saveStarCache(
-                activeSession.login,
-                state.repos,
-                result.totalCount,
-            );
+            try {
+                deps.saveStarCache(
+                    activeSession.login,
+                    state.repos,
+                    result.totalCount,
+                );
+            } catch {
+                // Star caching is best-effort and must never fail sync.
+            }
             if (state.sync === controller) {
                 state.sync = null;
             }

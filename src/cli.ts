@@ -362,7 +362,11 @@ async function fetchAndCacheStarredRepos(
         const result = await deps.fetchStarredRepos({
             token: session.token,
         });
-        deps.saveStarCache(session.login, result.repos, result.totalCount);
+        try {
+            deps.saveStarCache(session.login, result.repos, result.totalCount);
+        } catch {
+            // Star caching is best-effort and must never fail star listing or cloning.
+        }
         return result.repos;
     } catch (err) {
         if (isUnauthorizedError(err)) {

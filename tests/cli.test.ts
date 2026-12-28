@@ -423,4 +423,23 @@ describe("CLI for agents", () => {
             },
         ]);
     });
+
+    test("treats star cache write failures as best-effort during --print and clone", async () => {
+        const printMock = createMockCli({
+            saveStarCache: () => {
+                throw new Error("EROFS: read-only file system");
+            },
+        });
+        expect(await runCli(["--print", "--refresh"], printMock.deps)).toBe(0);
+        expect(printMock.stdout.trim()).toBe("trycompai/comp\nacme/zig-cli");
+
+        const cloneMock = createMockCli({
+            loadStarCache: () => null,
+            saveStarCache: () => {
+                throw new Error("EROFS: read-only file system");
+            },
+        });
+        expect(await runCli(["clone", "acme/zig-cli"], cloneMock.deps)).toBe(0);
+        expect(cloneMock.stdout.trim()).toBe("/tmp/amulets-cli/acme/zig-cli");
+    });
 });
