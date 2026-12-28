@@ -1814,4 +1814,133 @@ describe("amulets TUI", () => {
             },
         );
     });
+
+    test("preserves selected repo identity across local-list mutations and cold-sync streaming", async () => {
+        const repos = makeRepos(3);
+        let resolveDelete!: (path: string) => void;
+        let resolveClone!: (path: string) => void;
+
+        await withUI(
+            {
+                width: 90,
+                height: 12,
+                repos,
+                local: new Map([
+                    ["org-0/repo-0", `${DEFAULT_CLONE_DIR}/org-0/repo-0`],
+                    ["org-1/repo-1", `${DEFAULT_CLONE_DIR}/org-1/repo-1`],
+                    ["org-2/repo-2", `${DEFAULT_CLONE_DIR}/org-2/repo-2`],
+                ]),
+                initialLocalOnly: true,
+                deps: {
+                    deleteLocalRepo: () =>
+                        new Promise<string>((resolve) => {
+                            resolveDelete = resolve;
+                        }),
+                    cloneRepo: () =>
+                        new Promise<string>((resolve) => {
+                            resolveClone = resolve;
+                        }),
+                },
+            },
+            async ({ setup, ui, local }) => {
+                // Start deleting org-0/repo-0, then move cursor to org-1/repo-1.
+                setup.mockInput.pressEnter();
+                await setup.renderOnce();
+                setup.mockInput.pressKey("y");
+                await setup.renderOnce();
+                setup.mockInput.pressKey("j");
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(1);
+                expect(setup.captureCharFrame()).toContain("❯ ● org-1/repo-1");
+
+                local.delete("org-0/repo-0");
+                resolveDelete(`${DEFAULT_CLONE_DIR}/org-0/repo-0`);
+                await flushAsync();
+                await setup.renderOnce();
+
+                // org-0/repo-0 vanished above the cursor; selection must stay on org-1/repo-1.
+                expect(ui.getState().selectedIdx).toBe(0);
+                expect(setup.captureCharFrame()).toContain("❯ ● org-1/repo-1");
+
+                // Start cloning org-0/repo-0 in all-repos view, return to local-only on org-2/repo-2.
+                setup.mockInput.pressKey("l");
+                await setup.renderOnce();
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                setup.mockInput.pressKey("l");
+                await setup.renderOnce();
+                setup.mockInput.pressKey("j");
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(1);
+                expect(setup.captureCharFrame()).toContain("❯ ● org-2/repo-2");
+
+                const clonedPath = `${DEFAULT_CLONE_DIR}/org-0/repo-0`;
+                local.set("org-0/repo-0", clonedPath);
+                resolveClone(clonedPath);
+                await flushAsync();
+                await setup.renderOnce();
+
+                // org-0/repo-0 appeared ahead of the cursor; selection must stay on org-2/repo-2.
+                expect(ui.getState().selectedIdx).toBe(2);
+                expect(setup.captureCharFrame()).toContain("❯ ● org-2/repo-2");
+            },
+        );
+
+        const page1: StarredRepo[] = [
+            { ...repos[0]!, stars: 50 },
+            { ...repos[1]!, stars: 10 },
+        ];
+        const page2: StarredRepo[] = [{ ...repos[2]!, stars: 500 }];
+        let emitPage2!: () => void;
+        let finishSync!: () => void;
+
+        await withUI(
+            {
+                width: 90,
+                height: 12,
+                repos: [],
+                refreshOnStart: true,
+                deps: {
+                    saveStarCache: () => {},
+                    fetchStarredRepos: ({ onPage }) => {
+                        onPage?.(page1, page1.length, 3);
+                        return new Promise((resolve) => {
+                            emitPage2 = () => {
+                                onPage?.(page2, 3, 3);
+                            };
+                            finishSync = () => {
+                                resolve({
+                                    repos: [...page1, ...page2],
+                                    totalCount: 3,
+                                });
+                            };
+                        });
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                await flushAsync();
+                await setup.renderOnce();
+                // Sort by stars ([repo-0 (50), repo-1 (10)]) and select repo-1.
+                setup.mockInput.pressKey("s");
+                setup.mockInput.pressKey("j");
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(1);
+                expect(setup.captureCharFrame()).toContain("❯   org-1/repo-1");
+
+                // Page 2 streams in repo-2 (500 stars) ahead of repo-1.
+                emitPage2();
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(2);
+                expect(setup.captureCharFrame()).toContain("❯   org-1/repo-1");
+
+                finishSync();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(2);
+                expect(setup.captureCharFrame()).toContain("❯   org-1/repo-1");
+            },
+        );
+    });
 });

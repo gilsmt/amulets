@@ -37,7 +37,6 @@ import {
     type TerminalHooks,
 } from "../platform.ts";
 import {
-    clampSelection,
     getSelectedRepo,
     recomputeFilter,
     type StatusTone,
@@ -337,6 +336,8 @@ export function createUIActions(ctx: ActionsContext) {
                 signal,
                 onPage(pageRepos) {
                     if (hadReposAtStart || isSyncStale()) return;
+                    const prevSelectedFullName =
+                        getSelectedRepo(state)?.fullName;
                     for (const repo of pageRepos) {
                         streamed.push(repo);
                     }
@@ -365,33 +366,30 @@ export function createUIActions(ctx: ActionsContext) {
                             }
                         }
                     }
-                    recomputeFilter(state, ctx.getListHeight(), true);
+                    recomputeFilter(
+                        state,
+                        ctx.getListHeight(),
+                        true,
+                        prevSelectedFullName,
+                    );
                     ctx.render();
                 },
             });
             if (isSyncStale()) return;
 
-            const prevSelectedFullName = hadReposAtStart
-                ? getSelectedRepo(state)?.fullName
-                : undefined;
+            const prevSelectedFullName = getSelectedRepo(state)?.fullName;
             state.repos = result.repos;
             state.localRepos = matchLocalRepos(
                 deps.discoverLocalRepos(state.config.cloneDir),
                 state.repos,
             );
-            const listHeight = ctx.getListHeight();
-            recomputeFilter(state, listHeight, true);
+            recomputeFilter(
+                state,
+                ctx.getListHeight(),
+                true,
+                prevSelectedFullName,
+            );
             dismissStaleDeleteConfirm();
-            if (prevSelectedFullName) {
-                const keptIdx = state.filteredIndices.findIndex(
-                    (repoIdx) =>
-                        state.repos[repoIdx]?.fullName === prevSelectedFullName,
-                );
-                if (keptIdx !== -1) {
-                    state.selectedIdx = keptIdx;
-                    clampSelection(state, listHeight);
-                }
-            }
             deps.saveStarCache(
                 activeSession.login,
                 state.repos,

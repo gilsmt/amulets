@@ -124,7 +124,11 @@ export function recomputeFilter(
     state: UIState,
     listHeight: number,
     preserveSelection = false,
+    selectedFullName?: string,
 ): void {
+    const prevSelectedFullName = preserveSelection
+        ? (selectedFullName ?? getSelectedRepo(state)?.fullName)
+        : undefined;
     const matched = filterRepos(state.repos, state.query, state.sortMode);
     if (state.localOnly) {
         const localIndices: number[] = [];
@@ -141,6 +145,17 @@ export function recomputeFilter(
     if (!preserveSelection) {
         state.selectedIdx = 0;
         state.scrollOffset = 0;
+    } else if (prevSelectedFullName) {
+        for (let i = 0; i < state.filteredIndices.length; i++) {
+            const repoIdx = state.filteredIndices[i];
+            if (
+                repoIdx !== undefined &&
+                state.repos[repoIdx]?.fullName === prevSelectedFullName
+            ) {
+                state.selectedIdx = i;
+                break;
+            }
+        }
     }
     clampSelection(state, listHeight);
 }
