@@ -115,7 +115,7 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 source: "env",
             },
             initialRepos: makeRepos(25, 0),
-            refreshOnStart: false,
+            refreshOnStart: true,
             onExit: () => {},
             deps: {
                 discoverLocalRepos: () => new Map(),
@@ -164,7 +164,9 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 await app.setup.mockMouse.scroll(4, 2, "up");
                 break;
             case "clickY":
-                await app.setup.mockMouse.click(4, a.y);
+                await app.setup.mockMouse.click(4, a.y, undefined, {
+                    delayMs: 0,
+                });
                 break;
             case "keyDown":
                 app.setup.mockInput.pressArrow("down");
@@ -173,10 +175,10 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
                 app.setup.mockInput.pressArrow("up");
                 break;
             case "pageDown":
-                app.setup.mockInput.pressKey("j");
+                app.setup.mockInput.pressKey("pagedown");
                 break;
             case "pageUp":
-                app.setup.mockInput.pressKey("k");
+                app.setup.mockInput.pressKey("pageup");
                 break;
             case "jumpTop":
                 app.setup.mockInput.pressKey("g");
@@ -217,7 +219,6 @@ const viewportHost = host<ViewportApp, Act, null, Snap>({
             }
         }
         await flushAsync();
-        await app.setup.renderOnce();
         return null;
     },
     async observe(app): Promise<Snap> {

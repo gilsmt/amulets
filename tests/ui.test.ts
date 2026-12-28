@@ -724,11 +724,13 @@ describe("amulets TUI", () => {
                 expect(ui.getState().scrollOffset).toBeLessThan(beforeUp);
 
                 const baseOffset = ui.getState().scrollOffset;
-                await setup.mockMouse.click(10, 4);
+                await setup.mockMouse.click(10, 4, undefined, { delayMs: 0 });
                 await setup.renderOnce();
                 expect(ui.getState().selectedIdx).toBe(baseOffset + 3);
 
-                await setup.mockMouse.drag(4, 2, 18, 2);
+                await setup.mockMouse.drag(4, 2, 18, 2, undefined, {
+                    delayMs: 0,
+                });
                 await setup.renderOnce();
                 expect(setup.renderer.getSelection()).toBeNull();
                 expect(ui.getState().selectedIdx).toBe(baseOffset + 1);
