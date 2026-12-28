@@ -131,7 +131,7 @@ Keybindings (TUI):
   c                   Configure clone directory
   p                   Toggle clone protocol (https/ssh)
   a                   Authentication menu
-  q / Esc             Quit (Esc clears active filter first)
+  q / Esc             Cancel active clone/pull first, then quit (Esc also clears active filter)
 `;
 
 const CLONE_HELP = `amulets clone — clone a starred GitHub repository
