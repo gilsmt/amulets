@@ -58,6 +58,7 @@ interface TestUIOptions {
     initialQuery?: string;
     initialLocalOnly?: boolean;
     refreshOnStart?: boolean;
+    statusTimeoutMs?: number;
     onExit?: () => void;
     deps?: Partial<UIDeps>;
     beforeMount?: (setup: TestRendererSetup) => void;
@@ -95,6 +96,7 @@ async function withUI(
             initialQuery: opts.initialQuery,
             initialLocalOnly: opts.initialLocalOnly,
             refreshOnStart: opts.refreshOnStart ?? false,
+            statusTimeoutMs: opts.statusTimeoutMs,
             onExit: opts.onExit,
             deps: {
                 discoverLocalRepos: () => new Map(local),
@@ -1519,6 +1521,174 @@ describe("amulets TUI", () => {
                     "Copied https://github.com/org-2/repo-2",
                 );
                 expect(cancelledFrame).toContain("[o] github");
+            },
+        );
+    });
+
+    test("scopes clone progress to the busy repo without stomping other selected repos", async () => {
+        const progressByRepo = new Map<string, (line: string) => void>();
+        const finishByRepo = new Map<string, (path: string) => void>();
+
+        await withUI(
+            {
+                width: 110,
+                height: 12,
+                repos: makeRepos(2),
+                deps: {
+                    cloneRepo: (repo, _cfg, onProgress) =>
+                        new Promise<string>((resolve) => {
+                            if (onProgress) {
+                                progressByRepo.set(repo.fullName, onProgress);
+                            }
+                            finishByRepo.set(repo.fullName, resolve);
+                        }),
+                },
+            },
+            async ({ setup }) => {
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Cloning org-0/repo-0",
+                );
+
+                // Navigate to repo-1 while repo-0 clones in the background.
+                setup.mockInput.pressKey("j");
+                await setup.renderOnce();
+                progressByRepo.get("org-0/repo-0")?.("Receiving objects: 42%");
+                await setup.renderOnce();
+
+                const browsingFrame = setup.captureCharFrame();
+                expect(browsingFrame).not.toContain("Receiving objects: 42%");
+                expect(browsingFrame).toContain("clone →");
+
+                // Navigate back to repo-0 and confirm latest progress is visible.
+                setup.mockInput.pressKey("k");
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "org-0/repo-0: Receiving objects: 42%",
+                );
+
+                finishByRepo.get("org-0/repo-0")?.(
+                    `${DEFAULT_CLONE_DIR}/org-0/repo-0`,
+                );
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Cloned org-0/repo-0",
+                );
+            },
+        );
+    });
+
+    test("auto-clears transient banners, keeps errors, drops stale copy completions, and clears status on c/a", async () => {
+        const clock = new ManualClock();
+        const copyResolvers: Array<(copied: boolean) => void> = [];
+
+        await withUI(
+            {
+                width: 110,
+                height: 12,
+                clock,
+                repos: makeRepos(2),
+                statusTimeoutMs: 25,
+                deps: {
+                    copyToClipboard: () =>
+                        new Promise<boolean>((resolve) => {
+                            copyResolvers.push(resolve);
+                        }),
+                    cloneRepo: async () => {
+                        throw new Error("remote unreachable");
+                    },
+                },
+            },
+            async ({ setup }) => {
+                // Start copy on repo-0, then move to repo-1 and copy repo-1 before repo-0 resolves.
+                setup.mockInput.pressKey("y");
+                setup.mockInput.pressKey("j");
+                setup.mockInput.pressKey("y");
+                await flushAsync();
+                expect(copyResolvers.length).toBe(2);
+
+                copyResolvers[1]?.(true);
+                copyResolvers[0]?.(true);
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Copied https://github.com/org-1/repo-1",
+                );
+                expect(setup.captureCharFrame()).not.toContain(
+                    "Copied https://github.com/org-0/repo-0",
+                );
+
+                // Transient "ok" status auto-clears back to repo actions.
+                await Bun.sleep(50);
+                await setup.renderOnce();
+                const clearedFrame = setup.captureCharFrame();
+                expect(clearedFrame).not.toContain("Copied");
+                expect(clearedFrame).toContain("[o] github");
+
+                // Errors persist past the auto-clear timeout.
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Clone failed (org-1/repo-1): remote unreachable",
+                );
+                await Bun.sleep(50);
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain(
+                    "Clone failed (org-1/repo-1): remote unreachable",
+                );
+
+                // Entering config-dir (c) clears stale status so Esc does not resurrect it.
+                setup.mockInput.pressKey("c");
+                await setup.renderOnce();
+                setup.mockInput.pressEscape();
+                clock.advance(60);
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).not.toContain("Clone failed");
+            },
+        );
+    });
+
+    test("reuses in-flight openAuthMenu gh check when pressing g immediately", async () => {
+        const clock = new ManualClock();
+        let ghCalls = 0;
+        let resolveGh!: (token: string | null) => void;
+
+        await withUI(
+            {
+                width: 90,
+                clock,
+                session: null,
+                repos: [],
+                deps: {
+                    readGhToken: () => {
+                        ghCalls++;
+                        return new Promise<string | null>((resolve) => {
+                            resolveGh = resolve;
+                        });
+                    },
+                    fetchViewerLogin: async () => "octocat",
+                    fetchStarredRepos: async () => ({
+                        repos: [],
+                        totalCount: 0,
+                    }),
+                    saveStarCache: () => {},
+                },
+            },
+            async ({ setup }) => {
+                setup.mockInput.pressKey("a");
+                await setup.renderOnce();
+                setup.mockInput.pressKey("g");
+                await flushAsync();
+                expect(ghCalls).toBe(1);
+
+                resolveGh("gho_reused");
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain("@octocat");
             },
         );
     });

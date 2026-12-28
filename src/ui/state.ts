@@ -29,7 +29,7 @@ export interface UIState {
     session: AuthSession | null;
     repos: StarredRepo[];
     localRepos: Map<string, string>;
-    busyRepos: Set<string>;
+    busyRepos: Map<string, string>;
     query: string;
     localOnly: boolean;
     sortMode: SortMode;
@@ -75,7 +75,7 @@ export function createUIState(
         session,
         repos: ownedRepos,
         localRepos,
-        busyRepos: new Set(),
+        busyRepos: new Map(),
         query: "",
         localOnly: false,
         sortMode: "starred",

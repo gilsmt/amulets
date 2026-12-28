@@ -54,6 +54,7 @@ interface UIOptions {
     initialLocalOnly?: boolean;
     refreshOnStart?: boolean;
     onExit?: () => void;
+    statusTimeoutMs?: number;
     /** Optional dependency overrides for testing */
     deps?: Partial<UIDeps>;
 }
@@ -453,6 +454,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             suspend: () => renderer.suspend(),
             resume: () => renderer.resume(),
         },
+        statusTimeoutMs: options.statusTimeoutMs,
         getListHeight,
         setMode,
         render,
@@ -492,10 +494,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
 
     function cancelDeviceFlow(): void {
         actions.cancelPendingAuth();
-        state.status = {
-            text: "Device login cancelled.",
-            tone: "normal",
-        };
+        actions.assignStatus("Device login cancelled.", "normal");
         setMode({ kind: "browse" });
     }
 
@@ -507,7 +506,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     }
 
     function cancelConfirmDelete(): void {
-        state.status = { text: "Delete cancelled.", tone: "normal" };
+        actions.assignStatus("Delete cancelled.", "normal");
         setMode({ kind: "browse" });
     }
 
@@ -625,7 +624,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         const hadStatus = state.status !== null;
         state.selectedIdx += delta;
         clampSelection(state, getListHeight());
-        state.status = null;
+        actions.clearStatus();
         if (state.selectedIdx !== prevIdx || hadStatus) {
             render();
         }
@@ -653,7 +652,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             if (state.query.length > 0 || state.localOnly) {
                 state.query = "";
                 state.localOnly = false;
-                state.status = null;
+                actions.clearStatus();
                 recomputeFilter(state, getListHeight());
                 render();
             } else {
@@ -694,22 +693,23 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             void actions.cloneOrRequestDelete();
         } else if (key.name === "/" || key.sequence === "/") {
             key.stopPropagation();
-            state.status = null;
+            actions.clearStatus();
             setMode({ kind: "filter" });
         } else if (key.name === "l") {
             key.stopPropagation();
             state.localOnly = !state.localOnly;
-            state.status = null;
+            actions.clearStatus();
             recomputeFilter(state, getListHeight());
             render();
         } else if (key.name === "s") {
             key.stopPropagation();
             state.sortMode = cycleSortMode(state.sortMode);
-            state.status = null;
+            actions.clearStatus();
             recomputeFilter(state, getListHeight());
             render();
         } else if (key.name === "c") {
             key.stopPropagation();
+            actions.clearStatus();
             setMode({ kind: "config-dir" });
         } else if (key.name === "p") {
             key.stopPropagation();
@@ -793,7 +793,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             return;
         }
         if (state.mode.kind === "browse") {
-            state.status = null;
+            actions.clearStatus();
         }
         render();
     };
@@ -816,7 +816,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             (state.mode.kind === "browse" && state.status !== null);
         state.selectedIdx = targetIdx;
         if (state.mode.kind === "browse") {
-            state.status = null;
+            actions.clearStatus();
         }
         if (changed) {
             render();

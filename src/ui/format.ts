@@ -431,6 +431,16 @@ export function formatPromptBar(
         return { showInput: false, prefix, status: "", placeholder: "" };
     }
 
+    const busyText = state.busyRepos.get(selected.fullName);
+    if (busyText) {
+        return {
+            showInput: false,
+            prefix,
+            status: t`${fg(theme.yellow)(truncate(` ${sanitizeRemoteText(busyText)}`, remaining))}`,
+            placeholder: "",
+        };
+    }
+
     const fitBadges = (budget: number): { text: string; width: number } => {
         let text = "";
         let used = 0;

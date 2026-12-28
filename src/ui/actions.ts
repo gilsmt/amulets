@@ -70,12 +70,14 @@ export interface UIDeps {
 }
 
 const PROGRESS_THROTTLE_MS = 40;
+const DEFAULT_STATUS_TIMEOUT_MS = 4_000;
 
 interface ActionsContext {
     readonly state: UIState;
     readonly deps: UIDeps;
     readonly primaryEditor: EditorCommand | null;
     readonly terminalHooks: TerminalHooks;
+    readonly statusTimeoutMs?: number;
     readonly getListHeight: () => number;
     readonly setMode: (next: UIMode) => void;
     readonly render: () => void;
@@ -115,8 +117,15 @@ export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
 
 export function createUIActions(ctx: ActionsContext) {
     const { state, deps } = ctx;
+    const statusTimeoutMs = ctx.statusTimeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS;
     let authAbort: AbortController | null = null;
+    let pendingAuthGhCheck: {
+        mode: UIMode;
+        promise: Promise<string | null>;
+    } | null = null;
     let sessionEpoch = 0;
+    let statusEpoch = 0;
+    let statusTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
     let terminalHandoffActive = false;
     const activeGitOps = new Set<AbortController>();
@@ -142,8 +151,44 @@ export function createUIActions(ctx: ActionsContext) {
         }
     }
 
-    function setStatus(text: string, tone: StatusTone = "normal"): void {
+    function cancelStatusTimer(): void {
+        if (statusTimer !== null) {
+            clearTimeout(statusTimer);
+            statusTimer = null;
+        }
+    }
+
+    function assignStatus(
+        text: string,
+        tone: StatusTone = "normal",
+        persist = false,
+    ): void {
+        cancelStatusTimer();
+        const epoch = ++statusEpoch;
         state.status = { text, tone };
+        if (!persist && tone !== "error" && statusTimeoutMs > 0) {
+            statusTimer = setTimeout(() => {
+                statusTimer = null;
+                if (state.destroyed || statusEpoch !== epoch) return;
+                state.status = null;
+                ctx.renderPromptBar();
+            }, statusTimeoutMs);
+            statusTimer.unref?.();
+        }
+    }
+
+    function clearStatus(): void {
+        cancelStatusTimer();
+        statusEpoch += 1;
+        state.status = null;
+    }
+
+    function setStatus(
+        text: string,
+        tone: StatusTone = "normal",
+        persist = false,
+    ): void {
+        assignStatus(text, tone, persist);
         ctx.render();
     }
 
@@ -163,6 +208,7 @@ export function createUIActions(ctx: ActionsContext) {
         sessionEpoch += 1;
         cancelSync();
         cancelGitOps();
+        state.busyRepos.clear();
     }
 
     function isSessionStale(epoch: number, signal?: AbortSignal): boolean {
@@ -217,13 +263,13 @@ export function createUIActions(ctx: ActionsContext) {
                     recomputeFilter(state, ctx.getListHeight(), true);
                 }
             }
-            state.status = { text: okMessage, tone: "ok" };
+            assignStatus(okMessage, "ok");
             return true;
         } catch (err) {
-            state.status = {
-                text: `Failed to save config: ${getErrorMessage(err)}`,
-                tone: "error",
-            };
+            assignStatus(
+                `Failed to save config: ${getErrorMessage(err)}`,
+                "error",
+            );
             return false;
         }
     }
@@ -244,7 +290,7 @@ export function createUIActions(ctx: ActionsContext) {
             state.repos,
         );
         recomputeFilter(state, ctx.getListHeight());
-        state.status = { text: message, tone: "ok" };
+        assignStatus(message, "ok");
         ctx.setMode({ kind: "browse" });
         void startSync(true);
     }
@@ -418,8 +464,9 @@ export function createUIActions(ctx: ActionsContext) {
         const opEpoch = sessionEpoch;
         const cloneController = new AbortController();
         activeGitOps.add(cloneController);
-        state.busyRepos.add(repo.fullName);
-        setStatus(`Cloning ${repo.fullName}…`, "warn");
+        clearStatus();
+        state.busyRepos.set(repo.fullName, `Cloning ${repo.fullName}…`);
+        ctx.render();
 
         let lastProgressAt = 0;
         try {
@@ -433,13 +480,19 @@ export function createUIActions(ctx: ActionsContext) {
                 },
                 (line) => {
                     if (isSessionStale(opEpoch, cloneController.signal)) return;
+                    state.busyRepos.set(
+                        repo.fullName,
+                        `${repo.fullName}: ${line}`,
+                    );
+                    if (
+                        state.status !== null ||
+                        getSelectedRepo(state)?.fullName !== repo.fullName
+                    ) {
+                        return;
+                    }
                     const now = Number(performance.now());
                     if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
                     lastProgressAt = now;
-                    state.status = {
-                        text: `${repo.fullName}: ${line}`,
-                        tone: "warn",
-                    };
                     ctx.renderPromptBar();
                 },
                 state.session?.token,
@@ -470,7 +523,11 @@ export function createUIActions(ctx: ActionsContext) {
             );
         } finally {
             activeGitOps.delete(cloneController);
-            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+            if (
+                sessionEpoch === opEpoch &&
+                state.busyRepos.delete(repo.fullName) &&
+                !state.destroyed
+            ) {
                 ctx.render();
             }
         }
@@ -519,8 +576,9 @@ export function createUIActions(ctx: ActionsContext) {
         const opEpoch = sessionEpoch;
         const pullController = new AbortController();
         activeGitOps.add(pullController);
-        state.busyRepos.add(repo.fullName);
-        setStatus(`Pulling ${repo.fullName}…`, "warn");
+        clearStatus();
+        state.busyRepos.set(repo.fullName, `Pulling ${repo.fullName}…`);
+        ctx.render();
 
         let lastProgressAt = 0;
         try {
@@ -529,13 +587,19 @@ export function createUIActions(ctx: ActionsContext) {
                 localPath,
                 (line) => {
                     if (isSessionStale(opEpoch, pullController.signal)) return;
+                    state.busyRepos.set(
+                        repo.fullName,
+                        `${repo.fullName}: ${line}`,
+                    );
+                    if (
+                        state.status !== null ||
+                        getSelectedRepo(state)?.fullName !== repo.fullName
+                    ) {
+                        return;
+                    }
                     const now = Number(performance.now());
                     if (now - lastProgressAt < PROGRESS_THROTTLE_MS) return;
                     lastProgressAt = now;
-                    state.status = {
-                        text: `${repo.fullName}: ${line}`,
-                        tone: "warn",
-                    };
                     ctx.renderPromptBar();
                 },
                 state.session?.token,
@@ -561,7 +625,11 @@ export function createUIActions(ctx: ActionsContext) {
             );
         } finally {
             activeGitOps.delete(pullController);
-            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+            if (
+                sessionEpoch === opEpoch &&
+                state.busyRepos.delete(repo.fullName) &&
+                !state.destroyed
+            ) {
                 ctx.render();
             }
         }
@@ -579,8 +647,9 @@ export function createUIActions(ctx: ActionsContext) {
 
         const cloneDirSnapshot = state.config.cloneDir;
         const opEpoch = sessionEpoch;
-        state.busyRepos.add(repo.fullName);
-        setStatus(`Deleting ${repo.fullName}…`, "warn");
+        clearStatus();
+        state.busyRepos.set(repo.fullName, `Deleting ${repo.fullName}…`);
+        ctx.render();
         try {
             const removed = await deps.deleteLocalRepo(
                 cloneDirSnapshot,
@@ -601,7 +670,11 @@ export function createUIActions(ctx: ActionsContext) {
             state.busyRepos.delete(repo.fullName);
             setStatus(`Delete failed: ${getErrorMessage(err)}`, "error");
         } finally {
-            if (state.busyRepos.delete(repo.fullName) && !state.destroyed) {
+            if (
+                sessionEpoch === opEpoch &&
+                state.busyRepos.delete(repo.fullName) &&
+                !state.destroyed
+            ) {
                 ctx.render();
             }
         }
@@ -636,12 +709,12 @@ export function createUIActions(ctx: ActionsContext) {
             terminalHandoffActive = true;
         }
         const opEpoch = sessionEpoch;
-        setStatus(`Opening ${repo.fullName} in ${editor.label}…`, "ok");
+        const opStatusEpoch = ++statusEpoch;
         void deps
             .openInEditor(localPath, editor, ctx.terminalHooks)
             .then(() => {
                 trySaveHistoryEntry(repo.fullName, "opened", localPath);
-                if (!isSessionStale(opEpoch)) {
+                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Opened ${repo.fullName} in ${editor.label}.`,
                         "ok",
@@ -653,7 +726,7 @@ export function createUIActions(ctx: ActionsContext) {
                 if (err instanceof DirectoryNotFoundError) {
                     refreshLocalRepo(repo, cloneDirSnapshot);
                 }
-                if (isSessionStale(opEpoch)) {
+                if (isSessionStale(opEpoch) || statusEpoch !== opStatusEpoch) {
                     ctx.render();
                     return;
                 }
@@ -680,17 +753,17 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
         const opEpoch = sessionEpoch;
-        setStatus(`Opening ${repo.fullName} on GitHub…`, "ok");
+        const opStatusEpoch = ++statusEpoch;
         void deps
             .openInBrowser(url)
             .then(() => {
                 trySaveHistoryEntry(repo.fullName, "browser");
-                if (!isSessionStale(opEpoch)) {
+                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
                     setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
                 }
             })
             .catch((err) => {
-                if (!isSessionStale(opEpoch)) {
+                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Failed to open browser: ${getErrorMessage(err)}`,
                         "error",
@@ -721,10 +794,11 @@ export function createUIActions(ctx: ActionsContext) {
             }
         }
         const opEpoch = sessionEpoch;
+        const opStatusEpoch = ++statusEpoch;
         void deps
             .copyToClipboard(target)
             .then((copied) => {
-                if (!isSessionStale(opEpoch)) {
+                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
                     setStatus(
                         copied
                             ? `Copied ${display}`
@@ -734,7 +808,7 @@ export function createUIActions(ctx: ActionsContext) {
                 }
             })
             .catch((err) => {
-                if (!isSessionStale(opEpoch)) {
+                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Failed to copy: ${getErrorMessage(err)}`,
                         "error",
@@ -744,6 +818,7 @@ export function createUIActions(ctx: ActionsContext) {
     }
 
     async function openAuthMenu(): Promise<void> {
+        clearStatus();
         const hasClientId =
             deps.resolveClientId(state.config.clientId) !== null;
         const authMode: UIMode = {
@@ -752,8 +827,13 @@ export function createUIActions(ctx: ActionsContext) {
             hasClientId,
             checkingGh: true,
         };
+        const ghPromise = deps.readGhToken();
+        pendingAuthGhCheck = { mode: authMode, promise: ghPromise };
         ctx.setMode(authMode);
-        const ghToken = await deps.readGhToken();
+        const ghToken = await ghPromise;
+        if (pendingAuthGhCheck?.mode === authMode) {
+            pendingAuthGhCheck = null;
+        }
         if (state.destroyed || state.mode !== authMode) return;
         ctx.setMode({
             kind: "auth",
@@ -764,28 +844,31 @@ export function createUIActions(ctx: ActionsContext) {
     }
 
     async function loginWithGh(): Promise<void> {
+        const inFlightGh =
+            pendingAuthGhCheck?.mode === state.mode
+                ? pendingAuthGhCheck.promise
+                : null;
         const cachedToken =
             state.mode.kind === "auth" && !state.mode.checkingGh
                 ? state.mode.ghToken
                 : undefined;
         const controller = beginAuthAttempt();
         const token =
-            cachedToken !== undefined ? cachedToken : await deps.readGhToken();
+            cachedToken !== undefined
+                ? cachedToken
+                : await (inFlightGh ?? deps.readGhToken());
         if (isAuthStale(controller)) return;
 
         if (!token) {
-            state.status = {
-                text: "gh auth token unavailable. Run `gh auth login` first.",
-                tone: "warn",
-            };
+            assignStatus(
+                "gh auth token unavailable. Run `gh auth login` first.",
+                "warn",
+            );
             ctx.setMode({ kind: "browse" });
             return;
         }
 
-        state.status = {
-            text: "Verifying gh token with GitHub…",
-            tone: "warn",
-        };
+        assignStatus("Verifying gh token with GitHub…", "warn", true);
         ctx.setMode({ kind: "browse" });
         try {
             const login = await deps.fetchViewerLogin(token, controller.signal);
@@ -830,10 +913,10 @@ export function createUIActions(ctx: ActionsContext) {
     async function startDeviceFlow(): Promise<void> {
         const clientId = deps.resolveClientId(state.config.clientId);
         if (!clientId) {
-            state.status = {
-                text: "Set AMULETS_GITHUB_CLIENT_ID env var or config.clientId for Device Flow.",
-                tone: "warn",
-            };
+            assignStatus(
+                "Set AMULETS_GITHUB_CLIENT_ID env var or config.clientId for Device Flow.",
+                "warn",
+            );
             ctx.setMode({ kind: "browse" });
             return;
         }
@@ -860,10 +943,10 @@ export function createUIActions(ctx: ActionsContext) {
             );
         } catch (err) {
             if (isAuthStale(controller)) return;
-            state.status = {
-                text: `Device login failed: ${getErrorMessage(err)}`,
-                tone: "error",
-            };
+            assignStatus(
+                `Device login failed: ${getErrorMessage(err)}`,
+                "error",
+            );
             ctx.setMode({ kind: "browse" });
         } finally {
             if (authAbort === controller) authAbort = null;
@@ -876,7 +959,7 @@ export function createUIActions(ctx: ActionsContext) {
         if (!token) return;
 
         const controller = beginAuthAttempt();
-        setStatus("Verifying token with GitHub…", "warn");
+        setStatus("Verifying token with GitHub…", "warn", true);
         try {
             await completeTokenLogin(
                 token,
@@ -893,6 +976,7 @@ export function createUIActions(ctx: ActionsContext) {
 
     function signOut(): void {
         const controller = beginAuthAttempt();
+        clearStatus();
         resetSessionOps();
         const previousSource = state.session?.source;
         state.session = null;
@@ -945,10 +1029,10 @@ export function createUIActions(ctx: ActionsContext) {
                     `Clone directory set to ${shortenPath(cloneDir)}`,
                 );
             } catch (err) {
-                state.status = {
-                    text: `Invalid directory: ${getErrorMessage(err)}`,
-                    tone: "error",
-                };
+                assignStatus(
+                    `Invalid directory: ${getErrorMessage(err)}`,
+                    "error",
+                );
             }
         }
         ctx.setMode({ kind: "browse" });
@@ -969,12 +1053,16 @@ export function createUIActions(ctx: ActionsContext) {
     }
 
     function abortAll(): void {
+        cancelStatusTimer();
+        pendingAuthGhCheck = null;
         cancelSync();
         cancelPendingAuth();
         cancelGitOps();
     }
 
     return {
+        assignStatus,
+        clearStatus,
         setStatus,
         cancelPendingAuth,
         startSync,
