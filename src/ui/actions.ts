@@ -123,12 +123,11 @@ export function createUIActions(ctx: ActionsContext) {
         mode: UIMode;
         promise: Promise<string | null>;
     } | null = null;
-    let sessionEpoch = 0;
+    let sessionAbort = new AbortController();
     let statusEpoch = 0;
     let statusTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
     let terminalHandoffActive = false;
-    const activeGitOps = new Set<AbortController>();
 
     function enqueueKeychainOp<T>(fn: () => Promise<T>): Promise<T> {
         const result = pendingKeychainOp.then(fn, fn);
@@ -197,26 +196,11 @@ export function createUIActions(ctx: ActionsContext) {
         state.sync = null;
     }
 
-    function cancelGitOps(): void {
-        for (const controller of activeGitOps) {
-            controller.abort();
-        }
-        activeGitOps.clear();
-    }
-
     function resetSessionOps(): void {
-        sessionEpoch += 1;
+        sessionAbort.abort();
+        sessionAbort = new AbortController();
         cancelSync();
-        cancelGitOps();
         state.busyRepos.clear();
-    }
-
-    function isSessionStale(epoch: number, signal?: AbortSignal): boolean {
-        return (
-            state.destroyed ||
-            sessionEpoch !== epoch ||
-            Boolean(signal?.aborted)
-        );
     }
 
     function dismissStaleDeleteConfirm(): void {
@@ -301,13 +285,15 @@ export function createUIActions(ctx: ActionsContext) {
         cancelSync();
 
         const activeSession = state.session;
-        const opEpoch = sessionEpoch;
         const controller = new AbortController();
+        const signal = AbortSignal.any([
+            sessionAbort.signal,
+            controller.signal,
+        ]);
         state.sync = controller;
 
         const isSyncStale = () =>
-            isSessionStale(opEpoch, controller.signal) ||
-            state.session?.login !== activeSession.login;
+            signal.aborted || state.session?.login !== activeSession.login;
 
         // Keep cached rows visible during warm sync so partial pages do not shrink the list.
         const hadReposAtStart = state.repos.length > 0;
@@ -323,7 +309,7 @@ export function createUIActions(ctx: ActionsContext) {
         try {
             const result = await deps.fetchStarredRepos({
                 token: activeSession.token,
-                signal: controller.signal,
+                signal,
                 onPage(pageRepos) {
                     if (hadReposAtStart || isSyncStale()) return;
                     for (const repo of pageRepos) {
@@ -461,9 +447,7 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
-        const opEpoch = sessionEpoch;
-        const cloneController = new AbortController();
-        activeGitOps.add(cloneController);
+        const signal = sessionAbort.signal;
         clearStatus();
         state.busyRepos.set(repo.fullName, `Cloning ${repo.fullName}…`);
         ctx.render();
@@ -479,7 +463,7 @@ export function createUIActions(ctx: ActionsContext) {
                     clientId: state.config.clientId,
                 },
                 (line) => {
-                    if (isSessionStale(opEpoch, cloneController.signal)) return;
+                    if (signal.aborted) return;
                     state.busyRepos.set(
                         repo.fullName,
                         `${repo.fullName}: ${line}`,
@@ -496,9 +480,9 @@ export function createUIActions(ctx: ActionsContext) {
                     ctx.renderPromptBar();
                 },
                 state.session?.token,
-                cloneController.signal,
+                signal,
             );
-            if (isSessionStale(opEpoch, cloneController.signal)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             if (
                 state.config.cloneDir === cloneDirSnapshot &&
@@ -515,19 +499,14 @@ export function createUIActions(ctx: ActionsContext) {
                 "ok",
             );
         } catch (err) {
-            if (isSessionStale(opEpoch, cloneController.signal)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(
                 `Clone failed (${repo.fullName}): ${getErrorMessage(err)}`,
                 "error",
             );
         } finally {
-            activeGitOps.delete(cloneController);
-            if (
-                sessionEpoch === opEpoch &&
-                state.busyRepos.delete(repo.fullName) &&
-                !state.destroyed
-            ) {
+            if (!signal.aborted && state.busyRepos.delete(repo.fullName)) {
                 ctx.render();
             }
         }
@@ -573,9 +552,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
         state.localRepos.set(repo.fullName, localPath);
 
-        const opEpoch = sessionEpoch;
-        const pullController = new AbortController();
-        activeGitOps.add(pullController);
+        const signal = sessionAbort.signal;
         clearStatus();
         state.busyRepos.set(repo.fullName, `Pulling ${repo.fullName}…`);
         ctx.render();
@@ -586,7 +563,7 @@ export function createUIActions(ctx: ActionsContext) {
                 cloneDirSnapshot,
                 localPath,
                 (line) => {
-                    if (isSessionStale(opEpoch, pullController.signal)) return;
+                    if (signal.aborted) return;
                     state.busyRepos.set(
                         repo.fullName,
                         `${repo.fullName}: ${line}`,
@@ -603,9 +580,9 @@ export function createUIActions(ctx: ActionsContext) {
                     ctx.renderPromptBar();
                 },
                 state.session?.token,
-                pullController.signal,
+                signal,
             );
-            if (isSessionStale(opEpoch, pullController.signal)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(
                 outcome === "up-to-date"
@@ -614,7 +591,7 @@ export function createUIActions(ctx: ActionsContext) {
                 "ok",
             );
         } catch (err) {
-            if (isSessionStale(opEpoch, pullController.signal)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             if (err instanceof DirectoryNotFoundError) {
                 refreshLocalRepo(repo, cloneDirSnapshot);
@@ -624,12 +601,7 @@ export function createUIActions(ctx: ActionsContext) {
                 "error",
             );
         } finally {
-            activeGitOps.delete(pullController);
-            if (
-                sessionEpoch === opEpoch &&
-                state.busyRepos.delete(repo.fullName) &&
-                !state.destroyed
-            ) {
+            if (!signal.aborted && state.busyRepos.delete(repo.fullName)) {
                 ctx.render();
             }
         }
@@ -646,7 +618,7 @@ export function createUIActions(ctx: ActionsContext) {
         }
 
         const cloneDirSnapshot = state.config.cloneDir;
-        const opEpoch = sessionEpoch;
+        const signal = sessionAbort.signal;
         clearStatus();
         state.busyRepos.set(repo.fullName, `Deleting ${repo.fullName}…`);
         ctx.render();
@@ -658,7 +630,7 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.destroyed) return;
             refreshLocalRepo(repo, cloneDirSnapshot);
             trySaveHistoryEntry(repo.fullName, "deleted", removed);
-            if (isSessionStale(opEpoch)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(`Deleted ${shortenPath(removed)}`, "ok");
         } catch (err) {
@@ -666,15 +638,11 @@ export function createUIActions(ctx: ActionsContext) {
             if (err instanceof DirectoryNotFoundError) {
                 refreshLocalRepo(repo, cloneDirSnapshot);
             }
-            if (isSessionStale(opEpoch)) return;
+            if (signal.aborted) return;
             state.busyRepos.delete(repo.fullName);
             setStatus(`Delete failed: ${getErrorMessage(err)}`, "error");
         } finally {
-            if (
-                sessionEpoch === opEpoch &&
-                state.busyRepos.delete(repo.fullName) &&
-                !state.destroyed
-            ) {
+            if (!signal.aborted && state.busyRepos.delete(repo.fullName)) {
                 ctx.render();
             }
         }
@@ -708,13 +676,13 @@ export function createUIActions(ctx: ActionsContext) {
             if (terminalHandoffActive) return;
             terminalHandoffActive = true;
         }
-        const opEpoch = sessionEpoch;
+        const signal = sessionAbort.signal;
         const opStatusEpoch = ++statusEpoch;
         void deps
             .openInEditor(localPath, editor, ctx.terminalHooks)
             .then(() => {
                 trySaveHistoryEntry(repo.fullName, "opened", localPath);
-                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
+                if (!signal.aborted && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Opened ${repo.fullName} in ${editor.label}.`,
                         "ok",
@@ -726,7 +694,7 @@ export function createUIActions(ctx: ActionsContext) {
                 if (err instanceof DirectoryNotFoundError) {
                     refreshLocalRepo(repo, cloneDirSnapshot);
                 }
-                if (isSessionStale(opEpoch) || statusEpoch !== opStatusEpoch) {
+                if (signal.aborted || statusEpoch !== opStatusEpoch) {
                     ctx.render();
                     return;
                 }
@@ -752,18 +720,18 @@ export function createUIActions(ctx: ActionsContext) {
             setStatus(getErrorMessage(err), "error");
             return;
         }
-        const opEpoch = sessionEpoch;
+        const signal = sessionAbort.signal;
         const opStatusEpoch = ++statusEpoch;
         void deps
             .openInBrowser(url)
             .then(() => {
                 trySaveHistoryEntry(repo.fullName, "browser");
-                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
+                if (!signal.aborted && statusEpoch === opStatusEpoch) {
                     setStatus(`Opened ${repo.fullName} on GitHub.`, "ok");
                 }
             })
             .catch((err) => {
-                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
+                if (!signal.aborted && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Failed to open browser: ${getErrorMessage(err)}`,
                         "error",
@@ -793,12 +761,12 @@ export function createUIActions(ctx: ActionsContext) {
                 return;
             }
         }
-        const opEpoch = sessionEpoch;
+        const signal = sessionAbort.signal;
         const opStatusEpoch = ++statusEpoch;
         void deps
             .copyToClipboard(target)
             .then((copied) => {
-                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
+                if (!signal.aborted && statusEpoch === opStatusEpoch) {
                     setStatus(
                         copied
                             ? `Copied ${display}`
@@ -808,7 +776,7 @@ export function createUIActions(ctx: ActionsContext) {
                 }
             })
             .catch((err) => {
-                if (!isSessionStale(opEpoch) && statusEpoch === opStatusEpoch) {
+                if (!signal.aborted && statusEpoch === opStatusEpoch) {
                     setStatus(
                         `Failed to copy: ${getErrorMessage(err)}`,
                         "error",
@@ -1055,9 +1023,9 @@ export function createUIActions(ctx: ActionsContext) {
     function abortAll(): void {
         cancelStatusTimer();
         pendingAuthGhCheck = null;
+        sessionAbort.abort();
         cancelSync();
         cancelPendingAuth();
-        cancelGitOps();
     }
 
     return {
