@@ -179,6 +179,17 @@ describe("local repo discovery & safe git operations", () => {
                 true,
             );
             expect(found.has("other/missing")).toBe(false);
+
+            // scan=false checks only the O(1) canonical path without walking cloneDir.
+            expect(
+                findLocalRepoPath(base, repos[2]!, false)?.endsWith(
+                    "/acme/widget",
+                ),
+            ).toBe(true);
+            expect(findLocalRepoPath(base, repos[0]!, false)).toBeNull();
+            expect(findLocalRepoPath(base, repos[0]!)?.endsWith("/comp")).toBe(
+                true,
+            );
         } finally {
             rmSync(base, { recursive: true, force: true });
         }

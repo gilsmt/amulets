@@ -523,6 +523,7 @@ export function findLocalRepos(
 export function findLocalRepoPath(
     cloneDir: string,
     repo: Pick<StarredRepo, "owner" | "name">,
+    scan = true,
 ): string | null {
     const target = tryGetRepoPath(cloneDir, repo);
     if (target) {
@@ -540,6 +541,7 @@ export function findLocalRepoPath(
             // Base directory may not exist yet.
         }
     }
+    if (!scan) return null;
     const slug = `${repo.owner}/${repo.name}`.toLowerCase();
     return discoverLocalRepos(cloneDir).get(slug) ?? null;
 }

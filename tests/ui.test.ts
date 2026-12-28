@@ -540,12 +540,16 @@ describe("amulets TUI", () => {
 
     test("discovers externally cloned repos before copying", async () => {
         const copied: string[] = [];
+        const scanFlags: Array<boolean | undefined> = [];
         await withUI(
             {
                 width: 90,
                 repos: makeRepos(1),
                 deps: {
-                    findLocalRepoPath: () => `${DEFAULT_CLONE_DIR}/repo-0`,
+                    findLocalRepoPath: (_dir, _repo, scan) => {
+                        scanFlags.push(scan);
+                        return `${DEFAULT_CLONE_DIR}/repo-0`;
+                    },
                     copyToClipboard: async (text) => {
                         copied.push(text);
                         return true;
@@ -557,6 +561,7 @@ describe("amulets TUI", () => {
                 setup.mockInput.pressKey("y");
                 await flushAsync();
                 await setup.renderOnce();
+                expect(scanFlags).toEqual([false]);
                 expect(copied).toEqual([`${DEFAULT_CLONE_DIR}/repo-0`]);
                 expect(ui.getState().clonedCount).toBe(1);
                 expect(setup.captureCharFrame()).toContain(

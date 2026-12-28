@@ -777,7 +777,7 @@ export function createUIActions(ctx: ActionsContext) {
         if (!repo) return;
         const localPath =
             state.localRepos.get(repo.fullName) ??
-            deps.findLocalRepoPath(state.config.cloneDir, repo);
+            deps.findLocalRepoPath(state.config.cloneDir, repo, false);
         let target: string;
         let display: string;
         if (localPath) {
