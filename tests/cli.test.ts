@@ -178,6 +178,10 @@ describe("CLI for agents", () => {
             ["--history", "--filter", "zig"],
             ["--history", "--refresh"],
             ["--dir", "/tmp/x", "--login"],
+            ["--login", "--token-stdin", "--filter", "zig"],
+            ["--login", "--token-stdin", "--local"],
+            ["--logout", "--filter", "zig"],
+            ["--logout", "--local"],
             ["--token-stdin"],
             ["--filter", "zig"],
             ["--local"],
@@ -187,8 +191,16 @@ describe("CLI for agents", () => {
             ["bogus-cmd"],
         ];
         for (const args of cases) {
-            const mock = createMockCli();
+            let deletedKeychain = false;
+            const mock = createMockCli({
+                deleteKeychainToken: async () => {
+                    deletedKeychain = true;
+                    return true;
+                },
+            });
             await expect(runCli(args, mock.deps)).rejects.toThrow();
+            expect(deletedKeychain).toBe(false);
+            expect(mock.savedTokens).toHaveLength(0);
         }
 
         const bareNonTty = createMockCli();

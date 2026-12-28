@@ -727,8 +727,13 @@ function validateTopLevelFlags(values: {
             "--token-stdin requires --login.\n  Example: printf '%s' \"$GITHUB_TOKEN\" | amulets --login --token-stdin",
         );
     }
-    if (values.history && (values.filter !== undefined || values.local)) {
-        throw new Error("Cannot combine --history with --filter or --local.");
+    if (
+        (values.filter !== undefined || values.local) &&
+        (values.history || values.login || values.logout)
+    ) {
+        throw new Error(
+            "Cannot combine --filter or --local with --history, --login, or --logout.",
+        );
     }
     if (values.refresh && (values.history || values.login || values.logout)) {
         throw new Error(
