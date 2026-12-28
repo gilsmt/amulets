@@ -1943,4 +1943,113 @@ describe("amulets TUI", () => {
             },
         );
     });
+
+    test("skips discoverLocalRepos when there are no repos to match", async () => {
+        let discoverCalls = 0;
+
+        await withUI(
+            {
+                width: 90,
+                height: 12,
+                session: null,
+                repos: [],
+                deps: {
+                    discoverLocalRepos: () => {
+                        discoverCalls++;
+                        return new Map();
+                    },
+                    loadStarCache: () => null,
+                    saveStarCache: () => {},
+                    verifyAndSaveToken: async (token) => ({
+                        token,
+                        login: "octocat",
+                        source: "keychain",
+                    }),
+                    fetchStarredRepos: async () => ({
+                        repos: [],
+                        totalCount: 0,
+                    }),
+                },
+            },
+            async ({ setup }) => {
+                expect(discoverCalls).toBe(0);
+
+                // Changing cloneDir while empty must not scan disk.
+                setup.mockInput.pressKey("c");
+                await setup.renderOnce();
+                setup.mockInput.pressKey("u", { ctrl: true });
+                await setup.mockInput.typeText("/tmp/amulets-empty-dir");
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(0);
+
+                // Signing in with no cached stars and 0 remote stars must not scan disk.
+                setup.mockInput.pressKey("a");
+                await setup.renderOnce();
+                setup.mockInput.pressKey("t");
+                await setup.renderOnce();
+                await setup.mockInput.typeText("ghp_empty_account");
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(0);
+            },
+        );
+
+        discoverCalls = 0;
+        const repos = makeRepos(2);
+        let emitPage1!: () => void;
+        let emitPage2!: () => void;
+        let finishSync!: () => void;
+
+        await withUI(
+            {
+                width: 90,
+                height: 12,
+                repos: [],
+                refreshOnStart: true,
+                deps: {
+                    discoverLocalRepos: () => {
+                        discoverCalls++;
+                        return new Map([
+                            [
+                                "org-1/repo-1",
+                                `${DEFAULT_CLONE_DIR}/org-1/repo-1`,
+                            ],
+                        ]);
+                    },
+                    saveStarCache: () => {},
+                    fetchStarredRepos: ({ onPage }) =>
+                        new Promise((resolve) => {
+                            emitPage1 = () => onPage?.([repos[0]!], 1, 2);
+                            emitPage2 = () => onPage?.([repos[1]!], 2, 2);
+                            finishSync = () =>
+                                resolve({ repos, totalCount: 2 });
+                        }),
+                },
+            },
+            async ({ setup, ui }) => {
+                // Before the first page arrives, cold sync has no repos to match yet.
+                expect(discoverCalls).toBe(0);
+
+                emitPage1();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(1);
+                expect(ui.getState().clonedCount).toBe(0);
+
+                // Subsequent streamed pages reuse the single cold-sync scan.
+                emitPage2();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(1);
+                expect(ui.getState().clonedCount).toBe(1);
+
+                finishSync();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(2);
+                expect(ui.getState().clonedCount).toBe(1);
+            },
+        );
+    });
 });

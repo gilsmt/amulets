@@ -102,10 +102,12 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         options.config,
         options.initialSession,
         initialRepos,
-        matchLocalRepos(
-            deps.discoverLocalRepos(options.config.cloneDir),
-            initialRepos,
-        ),
+        initialRepos.length > 0
+            ? matchLocalRepos(
+                  deps.discoverLocalRepos(options.config.cloneDir),
+                  initialRepos,
+              )
+            : new Map(),
     );
     if (options.initialQuery) {
         state.query = options.initialQuery;

@@ -263,10 +263,13 @@ export function createUIActions(ctx: ActionsContext) {
             const dirChanged = nextConfig.cloneDir !== state.config.cloneDir;
             state.config = nextConfig;
             if (dirChanged) {
-                state.localRepos = matchLocalRepos(
-                    deps.discoverLocalRepos(state.config.cloneDir),
-                    state.repos,
-                );
+                state.localRepos =
+                    state.repos.length > 0
+                        ? matchLocalRepos(
+                              deps.discoverLocalRepos(state.config.cloneDir),
+                              state.repos,
+                          )
+                        : new Map();
                 if (state.localOnly) {
                     recomputeFilter(state, ctx.getListHeight(), true);
                 }
@@ -293,10 +296,13 @@ export function createUIActions(ctx: ActionsContext) {
             }
         }
         state.repos = nextRepos;
-        state.localRepos = matchLocalRepos(
-            deps.discoverLocalRepos(state.config.cloneDir),
-            state.repos,
-        );
+        state.localRepos =
+            state.repos.length > 0
+                ? matchLocalRepos(
+                      deps.discoverLocalRepos(state.config.cloneDir),
+                      state.repos,
+                  )
+                : new Map();
         recomputeFilter(state, ctx.getListHeight());
         assignStatus(message, "ok");
         ctx.setMode({ kind: "browse" });
@@ -327,9 +333,7 @@ export function createUIActions(ctx: ActionsContext) {
         const streamed: StarredRepo[] = [];
         // Scan cloneDir once for a cold sync so multi-page streaming does not walk disk per page.
         let coldScanDir = state.config.cloneDir;
-        let coldDiscovered = hadReposAtStart
-            ? null
-            : deps.discoverLocalRepos(coldScanDir);
+        let coldDiscovered: Map<string, string> | null = null;
         try {
             const result = await deps.fetchStarredRepos({
                 token: activeSession.token,
@@ -346,23 +350,32 @@ export function createUIActions(ctx: ActionsContext) {
                         snapshot.push(repo);
                     }
                     state.repos = snapshot;
-                    if (state.config.cloneDir !== coldScanDir) {
-                        coldScanDir = state.config.cloneDir;
-                        coldDiscovered = deps.discoverLocalRepos(coldScanDir);
-                        state.localRepos = matchLocalRepos(
-                            coldDiscovered,
-                            state.repos,
-                        );
-                    } else if (coldDiscovered && coldDiscovered.size > 0) {
-                        for (const repo of pageRepos) {
-                            const localPath = coldDiscovered.get(
-                                repo.fullName.toLowerCase(),
+                    if (state.repos.length > 0) {
+                        if (
+                            coldDiscovered === null ||
+                            state.config.cloneDir !== coldScanDir
+                        ) {
+                            coldScanDir = state.config.cloneDir;
+                            coldDiscovered =
+                                deps.discoverLocalRepos(coldScanDir);
+                            state.localRepos = matchLocalRepos(
+                                coldDiscovered,
+                                state.repos,
                             );
-                            if (
-                                localPath &&
-                                !state.localRepos.has(repo.fullName)
-                            ) {
-                                state.localRepos.set(repo.fullName, localPath);
+                        } else if (coldDiscovered.size > 0) {
+                            for (const repo of pageRepos) {
+                                const localPath = coldDiscovered.get(
+                                    repo.fullName.toLowerCase(),
+                                );
+                                if (
+                                    localPath &&
+                                    !state.localRepos.has(repo.fullName)
+                                ) {
+                                    state.localRepos.set(
+                                        repo.fullName,
+                                        localPath,
+                                    );
+                                }
                             }
                         }
                     }
@@ -379,10 +392,13 @@ export function createUIActions(ctx: ActionsContext) {
 
             const prevSelectedFullName = getSelectedRepo(state)?.fullName;
             state.repos = result.repos;
-            state.localRepos = matchLocalRepos(
-                deps.discoverLocalRepos(state.config.cloneDir),
-                state.repos,
-            );
+            state.localRepos =
+                state.repos.length > 0
+                    ? matchLocalRepos(
+                          deps.discoverLocalRepos(state.config.cloneDir),
+                          state.repos,
+                      )
+                    : new Map();
             recomputeFilter(
                 state,
                 ctx.getListHeight(),
