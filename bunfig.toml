@@ -1,0 +1,4 @@
+[install]
+exact = true
+# Only install package versions published at least 3 days ago. Override with `bun install --minimum-release-age 0`
+minimumReleaseAge = 259200
