@@ -5,7 +5,7 @@ import { getGitHubRepoUrl, type StarredRepo } from "../github.ts";
 import { getSelectedRepo, type UIState } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
 
-export const MIN_LAYOUT_WIDTH = 1;
+export const MIN_LAYOUT_WIDTH = 20;
 
 const MIN_PROMPT_PREFIX_WIDTH = 10;
 const MIN_ROW_DESC_WIDTH = 40;
@@ -172,29 +172,26 @@ export function formatHeader(
         state.sortMode !== "starred" ? ` · by ${state.sortMode}` : "";
     const dirPart = `${shortenPath(state.config.cloneDir)} (${state.config.protocol})`;
 
-    const leftText = ` amulets · ${userPart}`;
-    const leftWidth = Bun.stringWidth(leftText) | 0;
-    if (leftWidth > safeWidth) {
-        const brandPrefixWidth = 11;
-        if (safeWidth <= brandPrefixWidth) {
-            return t`${bold(fg(theme.accent)(truncate(leftText, safeWidth)))}`;
-        }
-        const truncatedUser = truncate(userPart, safeWidth - brandPrefixWidth);
-        return t`${bold(fg(theme.accent)(" amulets"))}${styleMuted(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(truncatedUser)}`;
-    }
-
+    const brand = " amulets";
+    const sep = " · ";
+    const fittedUser = truncate(
+        userPart,
+        safeWidth - brand.length - sep.length,
+    );
+    const leftWidth =
+        brand.length + sep.length + (Bun.stringWidth(fittedUser) | 0);
     const rightText = ` ${countPart} ★ · ${localPart}${sortPart} · ${dirPart} `;
     const availableRight = safeWidth - leftWidth;
-    if (availableRight < 5) {
-        return t`${bold(fg(theme.accent)(" amulets"))}${styleMuted(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}`;
-    }
-    const rightMeasured = measureAndTruncate(rightText, availableRight);
+    const rightMeasured =
+        availableRight >= 5
+            ? measureAndTruncate(rightText, availableRight)
+            : { text: "", width: 0 };
     const spacer =
-        availableRight > rightMeasured.width
+        availableRight >= 5 && availableRight > rightMeasured.width
             ? " ".repeat(availableRight - rightMeasured.width)
             : "";
 
-    return t`${bold(fg(theme.accent)(" amulets"))}${styleMuted(" · ", theme)}${fg(state.session ? theme.green : theme.yellow)(userPart)}${styleMuted(spacer + rightMeasured.text, theme)}`;
+    return t`${bold(fg(theme.accent)(brand))}${styleMuted(sep, theme)}${fg(state.session ? theme.green : theme.yellow)(fittedUser)}${styleMuted(spacer + rightMeasured.text, theme)}`;
 }
 
 export function formatRow(
@@ -202,7 +199,6 @@ export function formatRow(
     opts: FormatRowOptions,
 ): StyledText {
     const { isSelected, isCloned, isBusy, width, theme } = opts;
-    const safeWidth = Math.max(MIN_LAYOUT_WIDTH, width);
     const cursor = isSelected ? "❯ " : "  ";
     const marker = isBusy ? "◌ " : isCloned ? "● " : "  ";
     const markerColor = isBusy
@@ -212,21 +208,14 @@ export function formatRow(
           : theme.muted;
 
     const fixedPrefix = 4;
-    if (safeWidth < fixedPrefix) {
-        const compact = truncate(`${cursor}${marker}`, safeWidth);
-        return isSelected
-            ? t`${fg(theme.accent)(compact)}`
-            : t`${styleMuted(compact, theme)}`;
-    }
-
-    const showLang = safeWidth >= 64;
-    const showStars = safeWidth >= 50;
-    const showDesc = safeWidth >= MIN_ROW_DESC_WIDTH;
+    const showLang = width >= 64;
+    const showStars = width >= 50;
+    const showDesc = width >= MIN_ROW_DESC_WIDTH;
     const langWidth = showLang ? 12 : 0;
     const starsWidth = showStars ? 7 : 0;
     const availableForName = Math.max(
         0,
-        safeWidth - fixedPrefix - langWidth - starsWidth,
+        width - fixedPrefix - langWidth - starsWidth,
     );
     const nameWidth = showDesc
         ? Math.min(
@@ -238,12 +227,7 @@ export function formatRow(
     const descWidth = showDesc
         ? Math.max(
               0,
-              safeWidth -
-                  fixedPrefix -
-                  nameWidth -
-                  langWidth -
-                  starsWidth -
-                  gaps,
+              width - fixedPrefix - nameWidth - langWidth - starsWidth - gaps,
           )
         : 0;
 
@@ -271,9 +255,7 @@ export function formatRow(
         (showStars ? starsWidth + 1 : 0) +
         descUsed;
     const trailingPad =
-        isSelected && safeWidth > usedWidth
-            ? " ".repeat(safeWidth - usedWidth)
-            : "";
+        isSelected && width > usedWidth ? " ".repeat(width - usedWidth) : "";
 
     const cursorSpan = isSelected
         ? fg(theme.accent)(cursor)
@@ -285,24 +267,9 @@ export function formatRow(
     return t`${cursorSpan}${fg(markerColor)(marker)}${nameSpan}${styleMuted(langCol, theme)}${fg(theme.yellow)(starsCol)}${dim(styleMuted(descCol + trailingPad, theme))}`;
 }
 
-function compactStaticLines(
-    lines: Array<string | StyledText>,
-    listHeight?: number,
-): Array<string | StyledText> {
-    if (listHeight === undefined || lines.length <= listHeight) {
-        return lines;
-    }
-    const compact: Array<string | StyledText> = [];
-    for (const line of lines) {
-        if (line !== "") compact.push(line);
-    }
-    return compact;
-}
-
 export function formatStaticView(
     state: UIState,
     theme: ThemePalette,
-    listHeight?: number,
 ): Array<string | StyledText> | null {
     if (state.mode.kind === "auth") {
         const ghLabel = state.mode.checkingGh
@@ -313,50 +280,41 @@ export function formatStaticView(
         const deviceLabel = state.mode.hasClientId
             ? fg(theme.green)("client_id configured")
             : fg(theme.yellow)("set AMULETS_GITHUB_CLIENT_ID");
-        return compactStaticLines(
-            [
-                "",
-                t`  ${bold(fg(theme.accent)("GitHub Authentication"))}`,
-                "",
-                t`  ${fg(theme.text)("Current:")} ${state.session ? fg(theme.green)(`@${state.session.login} (${state.session.source})`) : fg(theme.yellow)("not signed in")}`,
-                "",
-                t`  ${bold(fg(theme.text)("[1 / g]"))} ${fg(theme.text)("Use GitHub CLI token (")}${ghLabel}${fg(theme.text)(")")}`,
-                t`  ${bold(fg(theme.text)("[2 / d]"))} ${fg(theme.text)("OAuth Device Flow (")}${deviceLabel}${fg(theme.text)(")")}`,
-                t`  ${bold(fg(theme.text)("[3 / t]"))} ${fg(theme.text)("Enter Personal Access Token (saved in OS Keychain)")}`,
-                t`  ${bold(fg(theme.text)("[4 / x]"))} ${fg(theme.text)("Sign out (remove stored Keychain token)")}`,
-                "",
-                t`  ${styleMuted("Esc to cancel", theme)}`,
-            ],
-            listHeight,
-        );
+        return [
+            "",
+            t`  ${bold(fg(theme.accent)("GitHub Authentication"))}`,
+            "",
+            t`  ${fg(theme.text)("Current:")} ${state.session ? fg(theme.green)(`@${state.session.login} (${state.session.source})`) : fg(theme.yellow)("not signed in")}`,
+            "",
+            t`  ${bold(fg(theme.text)("[1 / g]"))} ${fg(theme.text)("Use GitHub CLI token (")}${ghLabel}${fg(theme.text)(")")}`,
+            t`  ${bold(fg(theme.text)("[2 / d]"))} ${fg(theme.text)("OAuth Device Flow (")}${deviceLabel}${fg(theme.text)(")")}`,
+            t`  ${bold(fg(theme.text)("[3 / t]"))} ${fg(theme.text)("Enter Personal Access Token (saved in OS Keychain)")}`,
+            t`  ${bold(fg(theme.text)("[4 / x]"))} ${fg(theme.text)("Sign out (remove stored Keychain token)")}`,
+            "",
+            t`  ${styleMuted("Esc to cancel", theme)}`,
+        ];
     }
 
     if (state.mode.kind === "auth-device") {
         const uri = state.mode.device.verificationUri;
-        return compactStaticLines(
-            [
-                "",
-                t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
-                "",
-                t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
-                t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
-                "",
-                t`  ${styleMuted("Waiting for browser authorization… (Esc to cancel)", theme)}`,
-            ],
-            listHeight,
-        );
+        return [
+            "",
+            t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
+            "",
+            t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
+            t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
+            "",
+            t`  ${styleMuted("Waiting for browser authorization… (Esc to cancel)", theme)}`,
+        ];
     }
 
     if (!state.session && state.repos.length === 0) {
-        return compactStaticLines(
-            [
-                "",
-                t`  ${bold(fg(theme.yellow)("Not signed in to GitHub."))}`,
-                "",
-                t`  ${fg(theme.text)("Press")} ${bold(fg(theme.accent)("a"))} ${fg(theme.text)("to authenticate via gh CLI, Device Flow, or PAT.")}`,
-            ],
-            listHeight,
-        );
+        return [
+            "",
+            t`  ${bold(fg(theme.yellow)("Not signed in to GitHub."))}`,
+            "",
+            t`  ${fg(theme.text)("Press")} ${bold(fg(theme.accent)("a"))} ${fg(theme.text)("to authenticate via gh CLI, Device Flow, or PAT.")}`,
+        ];
     }
 
     if (state.filteredIndices.length === 0) {
@@ -370,10 +328,7 @@ export function formatStaticView(
                     : state.query.length > 0
                       ? `No starred repositories match "${state.query}"`
                       : "No starred repositories found.";
-        return compactStaticLines(
-            ["", t`  ${styleMuted(message, theme)}`],
-            listHeight,
-        );
+        return ["", t`  ${styleMuted(message, theme)}`];
     }
 
     return null;
@@ -388,44 +343,38 @@ export function formatPromptBar(
     const safeWidth = Math.max(MIN_LAYOUT_WIDTH, width);
 
     if (state.mode.kind === "filter") {
-        const prefixText = safeWidth >= 4 ? " / " : "/";
         return {
             showInput: true,
-            prefix: t`${bold(fg(theme.accent)(prefixText))}`,
+            prefix: t`${bold(fg(theme.accent)(" / "))}`,
             status: "",
             placeholder: "filter by owner/repo, language, or description",
         };
     }
 
     if (state.mode.kind === "config-dir") {
-        const prefixText = safeWidth >= 10 ? " dir: " : " : ";
         return {
             showInput: true,
-            prefix: t`${bold(fg(theme.accent)(truncate(prefixText, safeWidth)))}`,
+            prefix: t`${bold(fg(theme.accent)(" dir: "))}`,
             status: "",
             placeholder: "~/Downloads",
         };
     }
 
     if (state.mode.kind === "auth-pat") {
-        const prefixText =
-            safeWidth >= 16 ? " token: " : safeWidth >= 10 ? " tok: " : "";
-        const prefixWidth = prefixText.length;
-        const remaining = Math.max(0, safeWidth - prefixWidth);
+        const remaining = Math.max(0, safeWidth - 8);
         const tokenLen = state.mode.token.length;
-        const fullHint = " hidden · ↵ save · esc cancel";
-        const shortHint = " ↵ save · esc";
         const hint =
-            remaining >= fullHint.length + 1
-                ? fullHint
-                : remaining >= shortHint.length + 1
-                  ? shortHint
+            remaining >= 30
+                ? " hidden · ↵ save · esc cancel"
+                : remaining >= 14
+                  ? " ↵ save · esc"
                   : "";
-        const maxBullets = Math.max(0, remaining - hint.length);
-        const bullets = "•".repeat(Math.min(tokenLen, maxBullets));
+        const bullets = "•".repeat(
+            Math.min(tokenLen, Math.max(0, remaining - hint.length)),
+        );
         return {
             showInput: false,
-            prefix: prefixText ? t`${bold(fg(theme.accent)(prefixText))}` : "",
+            prefix: t`${bold(fg(theme.accent)(" token: "))}`,
             status:
                 tokenLen > 0
                     ? t`${fg(theme.text)(bullets)}${styleMuted(hint, theme)}`
@@ -435,32 +384,15 @@ export function formatPromptBar(
     }
 
     if (state.mode.kind === "confirm-delete") {
-        const prefixText =
-            safeWidth >= 20 ? " delete " : safeWidth >= 12 ? " del " : "";
-        const remaining = Math.max(0, safeWidth - prefixText.length);
-        const fullSuffix = "? [y/↵] yes  [n/esc] no";
-        const shortSuffix = "? [y/n]";
-        const targetText = shortenPath(state.mode.targetPath);
-        let status: StyledText;
-        if (remaining >= fullSuffix.length + 8) {
-            const shortTarget = truncate(
-                targetText,
-                remaining - fullSuffix.length,
-            );
-            status = t`${fg(theme.text)(shortTarget)}${fg(theme.red)(fullSuffix)}`;
-        } else if (remaining >= shortSuffix.length + 4) {
-            const shortTarget = truncate(
-                targetText,
-                remaining - shortSuffix.length,
-            );
-            status = t`${fg(theme.text)(shortTarget)}${fg(theme.red)(shortSuffix)}`;
-        } else {
-            status = t`${fg(theme.red)(truncate(`${targetText}? y/n`, remaining))}`;
-        }
+        const suffix = safeWidth >= 42 ? "? [y/↵] yes  [n/esc] no" : "? [y/n]";
+        const shortTarget = truncate(
+            shortenPath(state.mode.targetPath),
+            Math.max(0, safeWidth - 8 - suffix.length),
+        );
         return {
             showInput: false,
-            prefix: prefixText ? t`${bold(fg(theme.red)(prefixText))}` : "",
-            status,
+            prefix: t`${bold(fg(theme.red)(" delete "))}`,
+            status: t`${fg(theme.text)(shortTarget)}${fg(theme.red)(suffix)}`,
             placeholder: "",
         };
     }
@@ -479,10 +411,10 @@ export function formatPromptBar(
               : state.query.length > 0
                 ? ` /${state.query}`
                 : "";
-    if (rawPrefix.length > 0 && safeWidth >= 10) {
-        const maxPrefixWidth = Math.min(
-            safeWidth - 1,
-            Math.max(4, Math.floor(safeWidth * 0.35)),
+    if (rawPrefix.length > 0) {
+        const maxPrefixWidth = Math.max(
+            MIN_PROMPT_PREFIX_WIDTH,
+            Math.floor(safeWidth * 0.35),
         );
         const measured = measureAndTruncate(rawPrefix, maxPrefixWidth - 1);
         queryPrefix = `${measured.text} `;
@@ -561,57 +493,42 @@ export function formatPromptBar(
     const githubAction = githubUrl
         ? link(githubUrl)(fg(theme.accent)("[o] github"))
         : fg(theme.accent)("[o] github");
+    const githubHintWidth = "  [o] github".length;
 
     const localPath = state.localRepos.get(selected.fullName);
     if (localPath) {
         const rawPath = ` ● ${shortenPath(localPath)}`;
         const editorAction = `  [e] ${editorLabel}`;
         const deleteAction = "  [↵] delete";
-        const githubHint = "  [o] github";
-        const fullWidth =
-            Bun.stringWidth(editorAction + githubHint + deleteAction) | 0;
-        const noGithubWidth = Bun.stringWidth(editorAction + deleteAction) | 0;
-        const editorOnlyWidth = Bun.stringWidth(editorAction) | 0;
+        const editorWidth = Bun.stringWidth(editorAction) | 0;
+        const noGithubWidth = editorWidth + deleteAction.length;
+        const fullWidth = noGithubWidth + githubHintWidth;
 
-        if (remaining >= fullWidth + MIN_PROMPT_PREFIX_WIDTH) {
-            const available = remaining - fullWidth;
-            const badges = fitBadges(
-                Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
-            );
-            const pathLabel = truncate(rawPath, available - badges.width);
-            return {
-                showInput: false,
-                prefix,
-                status: t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${githubAction}  ${styleMuted("[↵] delete", theme)}`,
-                placeholder: "",
-            };
-        }
-        if (remaining >= noGithubWidth + 8) {
-            const available = remaining - noGithubWidth;
-            const badges = fitBadges(
-                Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
-            );
-            const pathLabel = truncate(rawPath, available - badges.width);
-            return {
-                showInput: false,
-                prefix,
-                status: t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}  ${styleMuted("[↵] delete", theme)}`,
-                placeholder: "",
-            };
-        }
-        if (remaining >= editorOnlyWidth + 6) {
-            const pathLabel = truncate(rawPath, remaining - editorOnlyWidth);
-            return {
-                showInput: false,
-                prefix,
-                status: t`${fg(theme.green)(pathLabel)}  ${bold(fg(theme.accent)(`[e] ${editorLabel}`))}`,
-                placeholder: "",
-            };
-        }
+        const showGithub = remaining >= fullWidth + MIN_PROMPT_PREFIX_WIDTH;
+        const showDelete = showGithub || remaining >= noGithubWidth + 8;
+        const showEditor = showDelete || remaining >= editorWidth + 6;
+        const actionsWidth = showGithub
+            ? fullWidth
+            : showDelete
+              ? noGithubWidth
+              : showEditor
+                ? editorWidth
+                : 0;
+        const available = remaining - actionsWidth;
+        const badges = showDelete
+            ? fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH))
+            : { text: "", width: 0 };
+        const pathLabel = truncate(rawPath, available - badges.width);
+        const editorSpan = showEditor
+            ? bold(fg(theme.accent)(editorAction))
+            : "";
+        const githubSep = showGithub ? "  " : "";
+        const githubSpan = showGithub ? githubAction : "";
+        const deleteSpan = showDelete ? styleMuted(deleteAction, theme) : "";
         return {
             showInput: false,
             prefix,
-            status: t`${fg(theme.green)(truncate(rawPath, remaining))}`,
+            status: t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}${editorSpan}${githubSep}${githubSpan}${deleteSpan}`,
             placeholder: "",
         };
     }
@@ -627,25 +544,18 @@ export function formatPromptBar(
     }
 
     const rawCloneHint = ` [↵] clone → ${shortenPath(target)}`;
-    const githubHint = "  [o] github";
-    const githubHintWidth = Bun.stringWidth(githubHint) | 0;
-    if (remaining >= githubHintWidth + 8) {
-        const available = remaining - githubHintWidth;
-        const badges = fitBadges(
-            Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
-        );
-        const cloneHint = truncate(rawCloneHint, available - badges.width);
-        return {
-            showInput: false,
-            prefix,
-            status: t`${styleMuted(cloneHint + badges.text, theme)}  ${githubAction}`,
-            placeholder: "",
-        };
-    }
+    const showGithub = remaining >= githubHintWidth + 8;
+    const available = showGithub ? remaining - githubHintWidth : remaining;
+    const badges = showGithub
+        ? fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH))
+        : { text: "", width: 0 };
+    const cloneHint = truncate(rawCloneHint, available - badges.width);
+    const githubSep = showGithub ? "  " : "";
+    const githubSpan = showGithub ? githubAction : "";
     return {
         showInput: false,
         prefix,
-        status: t`${styleMuted(truncate(rawCloneHint, remaining), theme)}`,
+        status: t`${styleMuted(cloneHint + badges.text, theme)}${githubSep}${githubSpan}`,
         placeholder: "",
     };
 }

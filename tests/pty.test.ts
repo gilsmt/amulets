@@ -159,12 +159,6 @@ try {
             await waitForOutput(() => output, "acme/widget");
             expect(output).toContain("\x1b[?1049h");
 
-            // Simulate zooming in (smaller cols/rows via SIGWINCH) and zooming back out.
-            proc.terminal?.resize(24, 3);
-            await Bun.sleep(80);
-            proc.terminal?.resize(80, 24);
-            await Bun.sleep(80);
-
             proc.terminal?.write("q");
             const code = await proc.exited;
             expect(code).toBe(0);

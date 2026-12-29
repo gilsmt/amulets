@@ -156,6 +156,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         width: "100%",
         flexGrow: 1,
         minHeight: 0,
+        overflow: "hidden",
         flexDirection: "column",
         gap: 0,
         padding: 0,
@@ -232,52 +233,8 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     const rowPool: TextRenderable[] = [];
     const rowCache: RowCache[] = [];
 
-    function getChromeLayout(): {
-        readonly showHeader: boolean;
-        readonly showPrompt: boolean;
-        readonly showFooter: boolean;
-        readonly listRows: number;
-    } {
-        const height = Math.max(1, Number(renderer.height));
-        if (height >= CHROME_ROWS + 1) {
-            return {
-                showHeader: true,
-                showPrompt: true,
-                showFooter: true,
-                listRows: height - CHROME_ROWS,
-            };
-        }
-        if (height === 3) {
-            return {
-                showHeader: true,
-                showPrompt: true,
-                showFooter: false,
-                listRows: 1,
-            };
-        }
-        if (height === 2) {
-            return {
-                showHeader: false,
-                showPrompt: true,
-                showFooter: false,
-                listRows: 1,
-            };
-        }
-        const promptOnly =
-            state.mode.kind === "filter" ||
-            state.mode.kind === "config-dir" ||
-            state.mode.kind === "confirm-delete" ||
-            state.mode.kind === "auth-pat";
-        return {
-            showHeader: false,
-            showPrompt: promptOnly,
-            showFooter: false,
-            listRows: promptOnly ? 0 : 1,
-        };
-    }
-
     function getListHeight(): number {
-        return Math.max(1, getChromeLayout().listRows);
+        return Math.max(1, Number(renderer.height) - CHROME_ROWS);
     }
 
     if (
@@ -367,14 +324,17 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         }
     }
 
-    function renderList(listRows: number): void {
+    function renderList(listHeight: number): void {
         const width = Math.max(MIN_LAYOUT_WIDTH, getRendererWidth());
-        ensureRowPool(listRows);
-        if (listRows === 0) return;
+        ensureRowPool(listHeight);
 
-        const staticLines = formatStaticView(state, theme, listRows);
-        if (staticLines) {
-            for (let i = 0; i < listRows; i++) {
+        const rawStatic = formatStaticView(state, theme);
+        if (rawStatic) {
+            const staticLines =
+                rawStatic.length > listHeight
+                    ? rawStatic.filter((line) => line !== "")
+                    : rawStatic;
+            for (let i = 0; i < listHeight; i++) {
                 const row = rowPool[i];
                 const cache = rowCache[i];
                 if (!row || !cache) continue;
@@ -385,7 +345,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             return;
         }
 
-        for (let i = 0; i < listRows; i++) {
+        for (let i = 0; i < listHeight; i++) {
             const row = rowPool[i];
             const cache = rowCache[i];
             if (!row || !cache) continue;
@@ -443,24 +403,16 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
 
     function render(): void {
         if (state.destroyed) return;
-        const layout = getChromeLayout();
+        const height = Number(renderer.height);
+        header.visible = height >= 3;
+        footer.visible = height >= 4;
+        const listHeight = getListHeight();
         const width = getRendererWidth();
-        header.visible = layout.showHeader;
-        listBox.visible = layout.listRows > 0;
-        promptBar.visible = layout.showPrompt;
-        footer.visible = layout.showFooter;
-
-        clampSelection(state, Math.max(1, layout.listRows));
-        if (layout.showHeader) {
-            header.content = formatHeader(state, width, theme);
-        }
-        renderList(layout.listRows);
-        if (layout.showPrompt) {
-            renderPromptBar();
-        }
-        if (layout.showFooter) {
-            footer.content = formatFooter(state, width, editorLabel, theme);
-        }
+        clampSelection(state, listHeight);
+        header.content = formatHeader(state, width, theme);
+        renderList(listHeight);
+        renderPromptBar();
+        footer.content = formatFooter(state, width, editorLabel, theme);
     }
 
     function setMode(next: UIMode): void {

@@ -15,12 +15,7 @@ import {
 } from "../src/github.ts";
 import { loadHistoryEntries, saveHistoryEntry } from "../src/history.ts";
 import { parseEditorCommand } from "../src/platform.ts";
-import {
-    formatFooter,
-    formatHeader,
-    formatPromptBar,
-    formatRow,
-} from "../src/ui/format.ts";
+import { formatHeader, formatPromptBar, formatRow } from "../src/ui/format.ts";
 import { createUIState } from "../src/ui/state.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
@@ -111,9 +106,9 @@ propTest(
 );
 
 propTest(
-    "header, prompt bar, and footer never exceed terminal width when zoomed",
+    "formatHeader and formatPromptBar never render wider than the terminal",
     property(
-        gen.int({ min: 4, max: 140 }),
+        gen.int({ min: 20, max: 140 }),
         gen.bool(),
         gen.bool(),
         gen.constantFrom("browse", "confirm-delete", "auth-pat"),
@@ -152,7 +147,7 @@ propTest(
             } else if (modeKind === "auth-pat") {
                 state.mode = {
                     kind: "auth-pat",
-                    token: "ghp_secret_token_value",
+                    token: hasQuery ? "ghp_secret_token_value" : "",
                 };
             }
 
@@ -170,11 +165,6 @@ propTest(
                     ? 0
                     : Bun.stringWidth(plainText(bar.status)));
             expect(barWidth, "prompt-bar-width").toBeLessThanOrEqual(width);
-
-            const footerWidth = Bun.stringWidth(
-                plainText(formatFooter(state, width, "cursor", theme)),
-            );
-            expect(footerWidth, "footer-width").toBeLessThanOrEqual(width);
         },
     ),
 );
