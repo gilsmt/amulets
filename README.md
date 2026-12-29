@@ -14,7 +14,7 @@ amulets is a minimal TUI for browsing your GitHub starred projects, cloning the 
 - **One tap to clone or remove**: clone any starred repo with a single keypress, and remove it just as easily with confirmation.
 - **Opens in your editor or browser**: jump straight into Zed, VS Code, Cursor, Neovim, or open any repo on GitHub.
 - **Picks up existing clones**: recognizes repositories you already cloned locally so you won't end up with duplicates.
-- **Safe by default**: won't touch unrelated folders and never leaves your credentials lying around in git repos.
+- **Safe by default**: zero telemetry, talks only to GitHub, one runtime dependency, SHA-256 / npm-provenance releases, and never touches unrelated folders or stores credentials in git repos.
 - **Script-friendly**: output your star list cleanly for piping into other tools.
 
 ## Install
