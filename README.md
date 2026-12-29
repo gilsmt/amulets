@@ -6,8 +6,6 @@ amulets is a minimal TUI for browsing your GitHub starred projects, cloning the 
 
 ![amulets running in Rex terminal](docs/screenshot.png)
 
-## Features
-
 - **Built for big star lists**: scroll and filter across thousands of starred repositories without lag.
 - **Instant startup**: remembers your stars locally so reopening amulets feels immediate, and streams updates in as they load.
 - **Effortless sign-in**: works right away with your existing GitHub login, or save a token securely in your system keychain.
@@ -51,22 +49,6 @@ Or run directly without compiling:
 bun run start
 ```
 
-## Authentication
-
-`amulets` checks credentials in order:
-
-1. `GITHUB_TOKEN` or `GH_TOKEN` in your shell environment (`.env` files aren't loaded)
-2. OS Keychain (via `Bun.secrets`)
-3. Existing `gh auth token` session
-
-To save a token to your OS Keychain:
-
-```bash
-amulets --login
-```
-
-_(Optionally set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow instead of a PAT.)_
-
 ## Usage
 
 ```bash
@@ -106,6 +88,22 @@ amulets --logout                 # Remove stored Keychain token
 | `p`              | Toggle clone protocol (`https` / `ssh`)                                          |
 | `a`              | Authentication menu                                                              |
 | `q` / `Esc`      | Cancel active clone/pull first, then quit (`Esc` also clears an active filter)   |
+
+## Authentication
+
+`amulets` checks credentials in order:
+
+1. `GITHUB_TOKEN` or `GH_TOKEN` in your shell environment (`.env` files aren't loaded)
+2. OS Keychain (via `Bun.secrets`)
+3. Existing `gh auth token` session
+
+To save a token to your OS Keychain:
+
+```bash
+amulets --login
+```
+
+_(Optionally set `AMULETS_GITHUB_CLIENT_ID` to use GitHub OAuth Device Flow instead of a PAT.)_
 
 ## Performance
 
