@@ -5,6 +5,7 @@ import {
     type TestRendererSetup,
 } from "@opentui/core/testing";
 import type { AuthSession } from "../src/auth.ts";
+import type { SortMode } from "../src/filter.ts";
 import { DirectoryNotFoundError } from "../src/fs.ts";
 import type { StarredRepo } from "../src/github.ts";
 import type { UIDeps } from "../src/ui/actions.ts";
@@ -58,6 +59,7 @@ interface TestUIOptions {
     local?: Map<string, string>;
     initialQuery?: string;
     initialLocalOnly?: boolean;
+    initialSortMode?: SortMode;
     refreshOnStart?: boolean;
     statusTimeoutMs?: number;
     onExit?: () => void;
@@ -96,6 +98,7 @@ async function withUI(
             initialRepos: opts.repos ?? makeRepos(2),
             initialQuery: opts.initialQuery,
             initialLocalOnly: opts.initialLocalOnly,
+            initialSortMode: opts.initialSortMode,
             refreshOnStart: opts.refreshOnStart ?? false,
             statusTimeoutMs: opts.statusTimeoutMs,
             onExit: opts.onExit,
@@ -859,6 +862,34 @@ describe("amulets TUI", () => {
                 expect(setup.captureCharFrame()).toContain(
                     'No local repositories match "zig"',
                 );
+            },
+        );
+
+        await withUI(
+            {
+                width: 90,
+                height: 10,
+                repos: [
+                    {
+                        ...makeRepos(1)[0]!,
+                        fullName: "org/low",
+                        owner: "org",
+                        name: "low",
+                        stars: 10,
+                    },
+                    {
+                        ...makeRepos(1)[0]!,
+                        fullName: "org/high",
+                        owner: "org",
+                        name: "high",
+                        stars: 5000,
+                    },
+                ],
+                initialSortMode: "stars",
+            },
+            async ({ setup, ui }) => {
+                expect(ui.getState().sortMode).toBe("stars");
+                expect(setup.captureCharFrame()).toContain("❯   org/high");
             },
         );
     });

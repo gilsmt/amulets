@@ -16,7 +16,7 @@ import {
     saveConfig,
     type Config,
 } from "./config.ts";
-import { filterRepos } from "./filter.ts";
+import { filterRepos, type SortMode } from "./filter.ts";
 import { shortenPath } from "./fs.ts";
 import {
     cloneRepo,
@@ -46,6 +46,7 @@ export interface UILaunchOptions {
     initialRepos: StarredRepo[];
     initialQuery?: string;
     initialLocalOnly?: boolean;
+    initialSortMode?: SortMode;
     refreshOnStart: boolean;
 }
 
@@ -71,6 +72,7 @@ export interface CliDeps {
     readStdin: () => Promise<string>;
     isStdinTTY: boolean;
     isStdoutTTY: boolean;
+    term?: string;
     writeStdout: (text: string) => void;
     writeStderr: (text: string) => void;
     launchUI: (opts: UILaunchOptions) => Promise<void>;
@@ -96,6 +98,7 @@ Options:
   --json              Output JSON to stdout (with --print/--history/commands)
   --filter <query>    Filter results by name, language, or description (TUI or --print/--json)
   --local             Limit to locally cloned repos (TUI or --print/--json)
+  --sort <mode>       Sort results: starred, stars, or pushed (TUI or --print/--json)
   --login             Authenticate with GitHub and save to OS Keychain
   --token-stdin       Read PAT from stdin (use with --login)
   --logout            Remove stored Keychain token
@@ -229,6 +232,11 @@ class DefaultCliDeps implements CliDeps {
     get isStdoutTTY(): boolean {
         return Boolean(process.stdout.isTTY);
     }
+
+    get term(): string | undefined {
+        const value = process.env.TERM;
+        return typeof value === "string" ? String(value) : undefined;
+    }
 }
 
 function writeJson(deps: CliDeps, payload: unknown): void {
@@ -339,6 +347,24 @@ function parseDirFlag(
         throw missingValueError("--dir", example);
     }
     return resolveCloneDir(raw);
+}
+
+function parseSortFlag(raw: string | undefined): SortMode | undefined {
+    if (raw === undefined) return undefined;
+    if (raw.startsWith("-")) {
+        throw missingValueError("--sort", "amulets --print --sort stars");
+    }
+    const normalized = raw.trim().toLowerCase();
+    if (
+        normalized === "starred" ||
+        normalized === "stars" ||
+        normalized === "pushed"
+    ) {
+        return normalized;
+    }
+    throw new Error(
+        `Invalid --sort value "${raw}". Expected: starred, stars, or pushed.`,
+    );
 }
 
 function trySaveHistoryEntry(
@@ -498,12 +524,40 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
         slug.name,
         values.refresh,
     );
-    const clonedPath = await deps.cloneRepo(
-        repo,
-        config,
-        undefined,
-        session.token,
-    );
+    const controller = new AbortController();
+    let cancelledSignal: NodeJS.Signals | null = null;
+    const onSignal = (sig: NodeJS.Signals) => {
+        if (cancelledSignal) return;
+        cancelledSignal = sig;
+        controller.abort();
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    process.on("SIGHUP", onSignal);
+
+    let clonedPath: string;
+    try {
+        clonedPath = await deps.cloneRepo(
+            repo,
+            config,
+            undefined,
+            session.token,
+            controller.signal,
+        );
+    } catch (err) {
+        if (cancelledSignal) {
+            return cancelledSignal === "SIGINT"
+                ? 130
+                : cancelledSignal === "SIGHUP"
+                  ? 129
+                  : 143;
+        }
+        throw err;
+    } finally {
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
+        process.off("SIGHUP", onSignal);
+    }
     trySaveHistoryEntry(deps, repo.fullName, "cloned", clonedPath);
 
     if (values.json) {
@@ -708,6 +762,7 @@ function validateTopLevelFlags(values: {
     json: boolean;
     filter?: string;
     local: boolean;
+    sort?: SortMode;
     history: boolean;
     login: boolean;
     tokenStdin: boolean;
@@ -732,11 +787,13 @@ function validateTopLevelFlags(values: {
         );
     }
     if (
-        (values.filter !== undefined || values.local) &&
+        (values.filter !== undefined ||
+            values.local ||
+            values.sort !== undefined) &&
         (values.history || values.login || values.logout)
     ) {
         throw new Error(
-            "Cannot combine --filter or --local with --history, --login, or --logout.",
+            "Cannot combine --filter, --local, or --sort with --history, --login, or --logout.",
         );
     }
     if (values.refresh && (values.history || values.login || values.logout)) {
@@ -777,6 +834,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
             json: { type: "boolean", default: false },
             filter: { type: "string" },
             local: { type: "boolean", default: false },
+            sort: { type: "string" },
             history: { type: "boolean", default: false },
             login: { type: "boolean", default: false },
             "token-stdin": { type: "boolean", default: false },
@@ -801,6 +859,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     const dir = parseDirFlag(values.dir, "amulets --dir ~/code");
+    const sort = parseSortFlag(values.sort);
     if (values.filter !== undefined && values.filter.startsWith("-")) {
         throw missingValueError(
             "--filter",
@@ -815,6 +874,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         json: values.json,
         filter: values.filter,
         local: values.local,
+        sort,
         history: values.history,
         login: values.login,
         tokenStdin: values["token-stdin"],
@@ -849,20 +909,30 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     const wantsStarOutput = values.print || values.json;
-    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY;
+    const isDumbTerm = deps.term?.trim().toLowerCase() === "dumb";
+    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY && !isDumbTerm;
 
     if (
         !wantsStarOutput &&
         !isInteractive &&
-        (values.refresh || values.filter !== undefined || values.local)
+        (values.refresh ||
+            values.filter !== undefined ||
+            values.local ||
+            sort !== undefined)
     ) {
         const flag = values.refresh
             ? "--refresh"
             : values.filter !== undefined
               ? "--filter"
-              : "--local";
+              : sort !== undefined
+                ? "--sort"
+                : "--local";
         const exampleFlag =
-            values.filter !== undefined ? `--filter "${values.filter}"` : flag;
+            values.filter !== undefined
+                ? `--filter "${values.filter}"`
+                : sort !== undefined
+                  ? `--sort ${sort}`
+                  : flag;
         throw new Error(
             `${flag} requires --print, --json, or an interactive TTY.\n  Example: amulets --print ${exampleFlag}`,
         );
@@ -876,8 +946,11 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
             deps.writeStdout(`Clone directory set to ${shortenPath(dir)}.\n`);
             return 0;
         }
+        const reason = isDumbTerm
+            ? "Interactive TUI is not supported when TERM=dumb."
+            : "Interactive TUI requires a TTY.";
         deps.writeStderr(
-            "amulets: Interactive TUI requires a TTY.\n  List stars:  amulets --print\n  JSON output: amulets --json\n  Clone repo:  amulets clone <owner/repo>\n  Help:        amulets --help\n",
+            `amulets: ${reason}\n  List stars:  amulets --print\n  JSON output: amulets --json\n  Clone repo:  amulets clone <owner/repo>\n  Help:        amulets --help\n`,
         );
         return 1;
     }
@@ -908,9 +981,16 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
                 ? deps.findLocalRepos(config.cloneDir, repos)
                 : new Map<string, string>();
         let filtered: StarredRepo[];
-        if (values.filter !== undefined) {
+        if (
+            values.filter !== undefined ||
+            (sort !== undefined && sort !== "starred")
+        ) {
             filtered = [];
-            for (const idx of filterRepos(repos, values.filter)) {
+            for (const idx of filterRepos(
+                repos,
+                values.filter ?? "",
+                sort ?? "starred",
+            )) {
                 const repo = repos[idx];
                 if (repo) filtered.push(repo);
             }
@@ -957,6 +1037,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         initialRepos: cached?.repos ?? [],
         initialQuery: values.filter,
         initialLocalOnly: values.local,
+        initialSortMode: sort,
         refreshOnStart: Boolean(session),
     });
     return 0;

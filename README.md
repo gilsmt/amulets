@@ -77,6 +77,7 @@ amulets --dir ~/code             # Set and persist the clone directory (default:
 amulets --refresh                # Force a fresh sync (cache TTL is 1 hour)
 amulets --print                  # Print owner/repo lines to stdout (pipeable)
 amulets --print --filter "zig"   # Filter starred repos by name, language, or description
+amulets --print --sort stars     # Sort starred repos (starred, stars, or pushed)
 amulets --json                   # Print starred repos as JSON (includes localPath)
 amulets --json --local           # List only locally cloned starred repos
 amulets --history                # Print recently cloned or interacted-with projects

@@ -15,6 +15,7 @@ import {
 } from "@opentui/core";
 import type { AuthSession } from "../auth.ts";
 import type { Config } from "../config.ts";
+import type { SortMode } from "../filter.ts";
 import { shortenPath } from "../fs.ts";
 import { matchLocalRepos } from "../git.ts";
 import type { StarredRepo } from "../github.ts";
@@ -49,6 +50,7 @@ interface UIOptions {
     initialRepos?: StarredRepo[];
     initialQuery?: string;
     initialLocalOnly?: boolean;
+    initialSortMode?: SortMode;
     refreshOnStart?: boolean;
     onExit?: () => void;
     statusTimeoutMs?: number;
@@ -114,6 +116,9 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     }
     if (options.initialLocalOnly) {
         state.localOnly = true;
+    }
+    if (options.initialSortMode) {
+        state.sortMode = options.initialSortMode;
     }
 
     let theme: ThemePalette = buildThemePalette();
@@ -231,7 +236,11 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         return Math.max(1, Number(renderer.height) - CHROME_ROWS);
     }
 
-    if (state.query.length > 0 || state.localOnly) {
+    if (
+        state.query.length > 0 ||
+        state.localOnly ||
+        state.sortMode !== "starred"
+    ) {
         recomputeFilter(state, getListHeight());
     }
 

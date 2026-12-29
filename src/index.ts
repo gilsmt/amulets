@@ -22,6 +22,7 @@ async function launchUI(opts: UILaunchOptions): Promise<void> {
             initialRepos: opts.initialRepos,
             initialQuery: opts.initialQuery,
             initialLocalOnly: opts.initialLocalOnly,
+            initialSortMode: opts.initialSortMode,
             refreshOnStart: opts.refreshOnStart,
             onExit: () => {
                 renderer.destroy();

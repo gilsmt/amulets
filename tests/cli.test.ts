@@ -21,7 +21,7 @@ function makeRepo(
         isPrivate: false,
         isFork: false,
         isArchived: false,
-        pushedAt: "2026-01-01T00:00:00Z",
+        pushedAt: overrides.pushedAt ?? "2026-01-01T00:00:00Z",
         starredAt: "2026-01-01T00:00:00Z",
         cloneUrl: `https://github.com/${owner}/${name}.git`,
         sshUrl: `git@github.com:${owner}/${name}.git`,
@@ -39,10 +39,14 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
         makeRepo("trycompai", "comp", {
             language: "TypeScript",
             description: "compliance toolkit",
+            stars: 42,
+            pushedAt: "2026-06-01T00:00:00Z",
         }),
         makeRepo("acme", "zig-cli", {
             language: "Zig",
             description: "fast command line tool",
+            stars: 500,
+            pushedAt: "2026-01-01T00:00:00Z",
         }),
     ];
     const local = new Map<string, string>([
@@ -162,15 +166,21 @@ describe("CLI for agents", () => {
             ["--login", "--logout"],
             ["--history", "--print"],
             ["--history", "--filter", "zig"],
+            ["--history", "--sort", "stars"],
             ["--history", "--refresh"],
             ["--dir", "/tmp/x", "--login"],
             ["--login", "--token-stdin", "--filter", "zig"],
             ["--login", "--token-stdin", "--local"],
+            ["--login", "--token-stdin", "--sort", "stars"],
             ["--logout", "--filter", "zig"],
             ["--logout", "--local"],
+            ["--logout", "--sort", "stars"],
             ["--token-stdin"],
             ["--filter", "zig"],
             ["--local"],
+            ["--sort", "stars"],
+            ["--sort", "bogus"],
+            ["--sort", "--json"],
             ["--dir", "/"],
             ["--dir", "--json"],
             ["--filter", "--json"],
@@ -193,6 +203,15 @@ describe("CLI for agents", () => {
         expect(await runCli([], bareNonTty.deps)).toBe(1);
         expect(bareNonTty.launchedTui).toBe(false);
         expect(bareNonTty.stderr).toContain("Interactive TUI requires a TTY");
+
+        const dumbTerm = createMockCli({
+            isStdinTTY: true,
+            isStdoutTTY: true,
+            term: "dumb",
+        });
+        expect(await runCli([], dumbTerm.deps)).toBe(1);
+        expect(dumbTerm.launchedTui).toBe(false);
+        expect(dumbTerm.stderr).toContain("TERM=dumb");
     });
 
     test("saves --dir and exits cleanly without launching TUI in non-TTY", async () => {
@@ -230,6 +249,18 @@ describe("CLI for agents", () => {
         expect(
             allParsed.find((r) => r.fullName === "acme/zig-cli")?.localPath,
         ).toBeNull();
+
+        const byStars = createMockCli();
+        expect(await runCli(["--print", "--sort", "stars"], byStars.deps)).toBe(
+            0,
+        );
+        expect(byStars.stdout.trim()).toBe("acme/zig-cli\ntrycompai/comp");
+
+        const byPushed = createMockCli();
+        expect(
+            await runCli(["--print", "--sort", "pushed"], byPushed.deps),
+        ).toBe(0);
+        expect(byPushed.stdout.trim()).toBe("trycompai/comp\nacme/zig-cli");
     });
 
     test("supports --login --token-stdin without echoing secrets or prompting", async () => {
@@ -383,10 +414,11 @@ describe("CLI for agents", () => {
         expect(retry.stdout).toContain("Not cloned locally");
     });
 
-    test("forwards --local and --filter into interactive TUI launch and always background-syncs when signed in", async () => {
+    test("forwards --local, --filter, and --sort into interactive TUI launch and always background-syncs when signed in", async () => {
         const received: Array<{
             initialQuery?: string;
             initialLocalOnly?: boolean;
+            initialSortMode?: string;
             refreshOnStart: boolean;
         }> = [];
         const mock = createMockCli({
@@ -396,18 +428,54 @@ describe("CLI for agents", () => {
                 received.push({
                     initialQuery: opts.initialQuery,
                     initialLocalOnly: opts.initialLocalOnly,
+                    initialSortMode: opts.initialSortMode,
                     refreshOnStart: opts.refreshOnStart,
                 });
             },
         });
-        expect(await runCli(["--local", "--filter", "zig"], mock.deps)).toBe(0);
+        expect(
+            await runCli(
+                ["--local", "--filter", "zig", "--sort", "stars"],
+                mock.deps,
+            ),
+        ).toBe(0);
         expect(received).toEqual([
             {
                 initialQuery: "zig",
                 initialLocalOnly: true,
+                initialSortMode: "stars",
                 refreshOnStart: true,
             },
         ]);
+    });
+
+    test("clone aborts git and returns 130/143 on SIGINT/SIGTERM without recording history", async () => {
+        for (const [sig, expectedCode] of [
+            ["SIGINT", 130],
+            ["SIGTERM", 143],
+        ] as const) {
+            let receivedSignal: AbortSignal | undefined;
+            const beforeCount = process.listenerCount(sig);
+            const mock = createMockCli({
+                cloneRepo: (_repo, _cfg, _onProgress, _token, signal) => {
+                    receivedSignal = signal;
+                    return new Promise<string>((_resolve, reject) => {
+                        signal?.addEventListener("abort", () => {
+                            reject(new Error("Clone cancelled"));
+                        });
+                        setImmediate(() => {
+                            process.emit(sig, sig);
+                        });
+                    });
+                },
+            });
+            expect(await runCli(["clone", "acme/zig-cli"], mock.deps)).toBe(
+                expectedCode,
+            );
+            expect(receivedSignal?.aborted).toBe(true);
+            expect(mock.history).toHaveLength(0);
+            expect(process.listenerCount(sig)).toBe(beforeCount);
+        }
     });
 
     test("treats star cache write failures as best-effort during --print and clone", async () => {
