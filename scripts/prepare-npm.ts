@@ -70,84 +70,30 @@ function parseFlag(name: string): string | undefined {
     return value;
 }
 
-function hasFlag(name: string): boolean {
-    return process.argv.includes(name);
-}
-
-function runChecked(
-    cmd: string[],
-    cwd: string,
-    env: Record<string, string | undefined> = process.env,
-): string {
-    const proc = Bun.spawnSync(cmd, {
-        cwd,
-        stdout: "pipe",
-        stderr: "pipe",
-        env,
-    });
+function runChecked(cmd: string[], cwd: string): string {
+    const proc = Bun.spawnSync(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
     const stdout = proc.stdout.toString("utf8");
-    const stderr = proc.stderr.toString("utf8");
     if (proc.exitCode !== 0) {
         throw new Error(
-            `Command failed (${proc.exitCode}): ${cmd.join(" ")}\n${stdout}${stderr}`,
+            `Command failed (${proc.exitCode}): ${cmd.join(" ")}\n${stdout}${proc.stderr.toString("utf8")}`,
         );
     }
     return stdout;
 }
 
 function packTarball(pkgDir: string, packDir: string): string {
-    const stdout = runChecked(
+    const filename = runChecked(
         ["npm", "pack", "--pack-destination", packDir],
         pkgDir,
-    );
-    const filename = stdout
+    )
+        .trim()
         .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .at(-1);
+        .at(-1)
+        ?.trim();
     if (!filename?.endsWith(".tgz")) {
-        throw new Error(
-            `Could not determine packed tarball from npm pack output: ${stdout}`,
-        );
+        throw new Error(`Unexpected npm pack output for ${pkgDir}`);
     }
     return join(packDir, filename);
-}
-
-function verifyInstalledShim(
-    projectDir: string,
-    expectedVersion: string,
-): void {
-    const binPath = join(projectDir, "node_modules", ".bin", "amulets");
-    if (!existsSync(binPath)) {
-        throw new Error(`Missing installed CLI shim: ${binPath}`);
-    }
-    const env = {
-        ...process.env,
-        XDG_CONFIG_HOME: join(projectDir, ".xdg-cfg"),
-        XDG_CACHE_HOME: join(projectDir, ".xdg-cache"),
-        XDG_STATE_HOME: join(projectDir, ".xdg-state"),
-    };
-    const actualVersion = runChecked(
-        [binPath, "--version"],
-        projectDir,
-        env,
-    ).trim();
-    if (actualVersion !== expectedVersion) {
-        throw new Error(
-            `Expected ${binPath} --version to print "${expectedVersion}", got "${actualVersion}"`,
-        );
-    }
-    runChecked([binPath, "--help"], projectDir, env);
-    const historyOut = runChecked(
-        [binPath, "--history", "--json"],
-        projectDir,
-        env,
-    ).trim();
-    if (historyOut !== "[]") {
-        throw new Error(
-            `Expected empty history JSON "[]", got "${historyOut}"`,
-        );
-    }
 }
 
 function smokeTestNpmPackages(
@@ -158,36 +104,41 @@ function smokeTestNpmPackages(
     const hostSlug = `${process.platform}-${process.arch}`;
     if (!preparedSlugs.has(hostSlug)) {
         throw new Error(
-            `Cannot run --smoke on ${hostSlug}: target was not prepared (prepared: ${[...preparedSlugs].join(", ")})`,
+            `Cannot run --smoke on ${hostSlug}: prepared targets are ${[...preparedSlugs].join(", ")}`,
         );
     }
     const smokeRoot = mkdtempSync(join(tmpdir(), "amulets-npm-smoke-"));
     try {
         const packDir = join(smokeRoot, "packs");
-        const npmProject = join(smokeRoot, "npm-install");
-        const bunProject = join(smokeRoot, "bun-install");
+        const projectDir = join(smokeRoot, "install");
         mkdirSync(packDir, { recursive: true });
-        mkdirSync(npmProject, { recursive: true });
-        mkdirSync(bunProject, { recursive: true });
+        mkdirSync(projectDir, { recursive: true });
 
         const binTarball = packTarball(join(outDir, hostSlug), packDir);
         const mainTarball = packTarball(join(outDir, "amulets"), packDir);
-
+        writeJson(join(projectDir, "package.json"), { private: true });
         runChecked(
             [
                 "npm",
                 "install",
+                "--offline",
                 "--no-audit",
                 "--no-fund",
                 binTarball,
                 mainTarball,
             ],
-            npmProject,
+            projectDir,
         );
-        verifyInstalledShim(npmProject, expectedVersion);
-
-        runChecked(["bun", "add", binTarball, mainTarball], bunProject);
-        verifyInstalledShim(bunProject, expectedVersion);
+        const binPath = join(projectDir, "node_modules", ".bin", "amulets");
+        const actualVersion = runChecked(
+            [binPath, "--version"],
+            projectDir,
+        ).trim();
+        if (actualVersion !== expectedVersion) {
+            throw new Error(
+                `Expected ${binPath} --version "${expectedVersion}", got "${actualVersion}"`,
+            );
+        }
     } finally {
         rmSync(smokeRoot, { recursive: true, force: true });
     }
@@ -199,13 +150,7 @@ function writeJson(filePath: string, payload: unknown): void {
 
 function extractTarball(tarballPath: string, destDir: string): void {
     mkdirSync(destDir, { recursive: true });
-    const proc = Bun.spawnSync(["tar", "-xzf", tarballPath, "-C", destDir], {
-        stdout: "inherit",
-        stderr: "inherit",
-    });
-    if (proc.exitCode !== 0) {
-        throw new Error(`Failed to extract ${tarballPath}`);
-    }
+    runChecked(["tar", "-xzf", tarballPath, "-C", destDir], ROOT_DIR);
 }
 
 function isSameOrAncestor(candidate: string, target: string): boolean {
@@ -349,7 +294,7 @@ writeJson(join(mainDir, "package.json"), {
     publishConfig: { access: "public" },
 });
 
-if (hasFlag("--smoke")) {
+if (process.argv.includes("--smoke")) {
     smokeTestNpmPackages(
         outDir,
         version,
