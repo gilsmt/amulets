@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CliRenderEvents } from "@opentui/core";
 import {
     createTestRenderer,
     ManualClock,
@@ -2146,6 +2147,304 @@ describe("amulets TUI", () => {
                 expect(warmFrame).toContain("new-org/fresh-star");
                 expect(warmFrame).not.toContain("Using cached stars");
                 expect(warmFrame).not.toContain("Sync failed:");
+            },
+        );
+    });
+
+    test("refreshes local clones and stars on blur-to-focus with separate cooldowns", async () => {
+        const repos = makeRepos(3);
+        const withNewStar: StarredRepo[] = [
+            {
+                ...repos[0]!,
+                fullName: "new-org/starred-in-browser",
+                owner: "new-org",
+                name: "starred-in-browser",
+            },
+            ...repos,
+        ];
+        let now = 100_000;
+        let discoverCalls = 0;
+        let fetchCalls = 0;
+        let remoteRepos = repos;
+        const localDisk = new Map<string, string>();
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                repos,
+                initialLocalOnly: false,
+                refreshOnStart: false,
+                deps: {
+                    now: () => now,
+                    discoverLocalRepos: () => {
+                        discoverCalls++;
+                        return new Map(localDisk);
+                    },
+                    saveStarCache: () => {},
+                    fetchStarredRepos: async () => {
+                        fetchCalls++;
+                        return {
+                            repos: remoteRepos,
+                            totalCount: remoteRepos.length,
+                        };
+                    },
+                },
+            },
+            async ({ setup, ui }) => {
+                // Mount scans once for initialRepos.
+                expect(discoverCalls).toBe(1);
+                expect(fetchCalls).toBe(0);
+
+                // Focus without a prior blur (e.g. startup focus report) does nothing.
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(discoverCalls).toBe(1);
+                expect(fetchCalls).toBe(0);
+
+                // External clone + new star while unfocused, then return focus.
+                localDisk.set(
+                    repos[1]!.fullName.toLowerCase(),
+                    `${DEFAULT_CLONE_DIR}/${repos[1]!.fullName}`,
+                );
+                remoteRepos = withNewStar;
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                await setup.renderOnce();
+                expect(fetchCalls).toBe(1);
+                expect(ui.getState().clonedCount).toBe(1);
+                expect(ui.getState().totalRepos).toBe(4);
+                const afterFirstFocusDiscover = discoverCalls;
+
+                // Immediate blur/focus stays within both cooldowns.
+                now += 500;
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(discoverCalls).toBe(afterFirstFocusDiscover);
+                expect(fetchCalls).toBe(1);
+
+                // After 3s, local clones re-scan (and update local-only list) without re-fetching GitHub.
+                setup.mockInput.pressKey("l");
+                await setup.renderOnce();
+                expect(ui.getState().filteredCount).toBe(1);
+                localDisk.delete(repos[1]!.fullName.toLowerCase());
+                now += 3_000;
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                await setup.renderOnce();
+                expect(discoverCalls).toBe(afterFirstFocusDiscover + 1);
+                expect(fetchCalls).toBe(1);
+                expect(ui.getState().clonedCount).toBe(0);
+                expect(ui.getState().filteredCount).toBe(0);
+
+                // After 30s since last sync, focus return triggers a silent warm sync again.
+                now += 30_000;
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(fetchCalls).toBe(2);
+            },
+        );
+    });
+
+    test("skips focus-return refresh while in auth/delete modals or while a git op is busy", async () => {
+        const repos = makeRepos(2);
+        const clock = new ManualClock();
+        const local = new Map<string, string>([
+            [repos[1]!.fullName, `${DEFAULT_CLONE_DIR}/${repos[1]!.fullName}`],
+        ]);
+        let discoverCalls = 0;
+        let fetchCalls = 0;
+        let finishClone!: (dest: string) => void;
+
+        await withUI(
+            {
+                width: 100,
+                height: 12,
+                clock,
+                repos,
+                local,
+                refreshOnStart: false,
+                deps: {
+                    now: () => 100_000,
+                    discoverLocalRepos: () => {
+                        discoverCalls++;
+                        return new Map(local);
+                    },
+                    fetchStarredRepos: async () => {
+                        fetchCalls++;
+                        return { repos, totalCount: repos.length };
+                    },
+                    cloneRepo: () =>
+                        new Promise<string>((resolve) => {
+                            finishClone = resolve;
+                        }),
+                },
+            },
+            async ({ setup, ui }) => {
+                expect(discoverCalls).toBe(1);
+
+                // Open auth modal: blur -> focus must not trigger background refresh.
+                setup.mockInput.pressKey("a");
+                await flushAsync();
+                expect(ui.getState().mode).toBe("auth");
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(discoverCalls).toBe(1);
+                expect(fetchCalls).toBe(0);
+                setup.mockInput.pressEscape();
+                clock.advance(60);
+                await flushAsync();
+                expect(ui.getState().mode).toBe("browse");
+
+                // Open confirm-delete modal: blur -> focus must not trigger background refresh.
+                setup.mockInput.pressKey("j");
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                expect(ui.getState().mode).toBe("confirm-delete");
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(discoverCalls).toBe(1);
+                expect(fetchCalls).toBe(0);
+                setup.mockInput.pressKey("n");
+                await flushAsync();
+                expect(ui.getState().mode).toBe("browse");
+
+                // Start a clone: blur -> focus must wait while repo is busy.
+                setup.mockInput.pressKey("k");
+                setup.mockInput.pressEnter();
+                await flushAsync();
+                await setup.renderOnce();
+                expect(setup.captureCharFrame()).toContain("Cloning ");
+                setup.renderer.emit(CliRenderEvents.BLUR);
+                setup.renderer.emit(CliRenderEvents.FOCUS);
+                await flushAsync();
+                expect(discoverCalls).toBe(1);
+                expect(fetchCalls).toBe(0);
+
+                finishClone(`${DEFAULT_CLONE_DIR}/${repos[0]!.fullName}`);
+                await flushAsync();
+            },
+        );
+    });
+
+    test("reflows cleanly when zooming in to extreme narrow/short sizes and zooming back out", async () => {
+        const repos = makeRepos(20);
+        const local = new Map<string, string>([
+            [
+                repos[10]!.fullName,
+                `${DEFAULT_CLONE_DIR}/${repos[10]!.fullName}`,
+            ],
+        ]);
+
+        await withUI(
+            {
+                width: 100,
+                height: 20,
+                repos,
+                local,
+                refreshOnStart: false,
+                deps: {
+                    discoverLocalRepos: () =>
+                        new Map([
+                            [
+                                repos[10]!.fullName.toLowerCase(),
+                                local.get(repos[10]!.fullName)!,
+                            ],
+                        ]),
+                    detectEditor: () => ({
+                        cmd: "cursor",
+                        args: [],
+                        label: "cursor",
+                        isTerminal: false,
+                    }),
+                },
+            },
+            async ({ setup, ui }) => {
+                for (let i = 0; i < 10; i++) setup.mockInput.pressKey("j");
+                await setup.renderOnce();
+                expect(ui.getState().selectedIdx).toBe(10);
+
+                // Zoom in to medium-narrow: drops [o] github cleanly, keeps [e] cursor and [↵] delete intact.
+                setup.resize(45, 8);
+                await setup.renderOnce();
+                let frame = setup.captureCharFrame();
+                expect(frame).toContain("[e] cursor");
+                expect(frame).toContain("[↵] delete");
+                expect(frame).not.toContain("[↵] delet\n");
+                expect(ui.getState().selectedIdx).toBe(10);
+
+                // Zoom in to 32x6: gives full row width to repo name instead of a chopped description.
+                setup.resize(32, 6);
+                await setup.renderOnce();
+                frame = setup.captureCharFrame();
+                expect(frame).toContain("org-0/repo-10");
+                expect(frame).toContain("[e] cursor");
+                expect(frame).toContain("[↵] delete");
+
+                // Zoom in to 20x5: drops delete cleanly, keeps [e] cursor intact without mid-word clipping.
+                setup.resize(20, 5);
+                await setup.renderOnce();
+                frame = setup.captureCharFrame();
+                expect(frame).toContain("[e] cursor");
+
+                // Zoom in to 3, 2, and 1 rows: sheds chrome without colliding rows onto prompt bar.
+                setup.resize(14, 3);
+                await setup.renderOnce();
+                let lines = setup
+                    .captureCharFrame()
+                    .split("\n")
+                    .filter((l) => l.length > 0);
+                expect(lines.length).toBe(3);
+                expect(lines[0]).toContain("amulets");
+                expect(lines[1]).toContain("❯");
+                expect(lines[2]).toContain("●");
+
+                setup.resize(14, 2);
+                await setup.renderOnce();
+                lines = setup
+                    .captureCharFrame()
+                    .split("\n")
+                    .filter((l) => l.length > 0);
+                expect(lines.length).toBe(2);
+                expect(lines[0]).toContain("❯");
+                expect(lines[1]).toContain("●");
+
+                setup.resize(14, 1);
+                await setup.renderOnce();
+                lines = setup
+                    .captureCharFrame()
+                    .split("\n")
+                    .filter((l) => l.length > 0);
+                expect(lines.length).toBe(1);
+                expect(lines[0]).toContain("❯");
+
+                // Entering filter mode at height 1 swaps cleanly to the prompt bar without overlapping.
+                setup.mockInput.pressKey("/");
+                await setup.renderOnce();
+                lines = setup
+                    .captureCharFrame()
+                    .split("\n")
+                    .filter((l) => l.length > 0);
+                expect(lines.length).toBe(1);
+                expect(lines[0]).toContain("/");
+                setup.mockInput.pressEnter();
+                await setup.renderOnce();
+
+                // Zoom back out: full chrome and selected item return intact.
+                setup.resize(100, 20);
+                await setup.renderOnce();
+                frame = setup.captureCharFrame();
+                expect(ui.getState().selectedIdx).toBe(10);
+                expect(frame).toContain("org-0/repo-10");
+                expect(frame).toContain("[o] github");
+                expect(frame).toContain("[↵] delete");
+                expect(frame).toContain("↑/↓ move");
             },
         );
     });

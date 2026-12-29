@@ -150,8 +150,8 @@ jobs:
                   path: dist-assets
                   merge-multiple: true
 
-            - name: Prepare npm packages
-              run: bun run scripts/prepare-npm.ts --version "${GITHUB_REF_NAME#v}" --assets dist-assets --out dist/npm
+            - name: Prepare and smoke-test npm packages
+              run: bun run scripts/prepare-npm.ts --version "${GITHUB_REF_NAME#v}" --assets dist-assets --out dist/npm --smoke
 
             - name: Publish platform packages and wrapper to npm
               run: |
@@ -184,14 +184,18 @@ jobs:
               with:
                   bun-version: "1.5.0"
 
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version-file: ".node-version"
+
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   path: dist-assets
                   merge-multiple: true
 
-            - name: Prepare and dry-run pack npm packages
+            - name: Prepare, dry-run pack, and smoke-test npm packages
               run: |
-                  bun run scripts/prepare-npm.ts --assets dist-assets --out dist/npm
+                  bun run scripts/prepare-npm.ts --assets dist-assets --out dist/npm --smoke
                   for dir in darwin-arm64 darwin-x64 linux-x64 linux-arm64 amulets; do
                     npm pack --dry-run "./dist/npm/${dir}"
                   done

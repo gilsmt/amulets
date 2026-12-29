@@ -15,7 +15,13 @@ import {
 } from "../src/github.ts";
 import { loadHistoryEntries, saveHistoryEntry } from "../src/history.ts";
 import { parseEditorCommand } from "../src/platform.ts";
-import { formatRow } from "../src/ui/format.ts";
+import {
+    formatFooter,
+    formatHeader,
+    formatPromptBar,
+    formatRow,
+} from "../src/ui/format.ts";
+import { createUIState } from "../src/ui/state.ts";
 import { buildThemePalette } from "../src/ui/theme.ts";
 
 function makeRepo(
@@ -100,6 +106,75 @@ propTest(
             cx.collect(rendered === width ? "full" : "short");
             expect(rendered, "row-width").toBeLessThanOrEqual(width);
             if (isSelected) expect(rendered, "selected-fills").toBe(width);
+        },
+    ),
+);
+
+propTest(
+    "header, prompt bar, and footer never exceed terminal width when zoomed",
+    property(
+        gen.int({ min: 4, max: 140 }),
+        gen.bool(),
+        gen.bool(),
+        gen.constantFrom("browse", "confirm-delete", "auth-pat"),
+        (width, isLocal, hasQuery, modeKind) => {
+            const repo = {
+                ...makeRepo("anthropics", "very-long-repository-name", {
+                    description: "Sample repo",
+                    diskUsageKb: 4200,
+                }),
+                isArchived: true,
+                isPrivate: true,
+            };
+            const localRepos = isLocal
+                ? new Map([[repo.fullName, `/tmp/clones/${repo.fullName}`]])
+                : new Map<string, string>();
+            const state = createUIState(
+                {
+                    cloneDir: "/tmp/clones",
+                    protocol: "https",
+                    shallow: false,
+                },
+                { token: "t", login: "long-github-user", source: "env" },
+                [repo],
+                localRepos,
+            );
+            if (hasQuery) {
+                state.query = "very-long-search-query";
+                state.localOnly = isLocal;
+            }
+            if (modeKind === "confirm-delete") {
+                state.mode = {
+                    kind: "confirm-delete",
+                    repo,
+                    targetPath: `/tmp/clones/${repo.fullName}`,
+                };
+            } else if (modeKind === "auth-pat") {
+                state.mode = {
+                    kind: "auth-pat",
+                    token: "ghp_secret_token_value",
+                };
+            }
+
+            const headerWidth = Bun.stringWidth(
+                plainText(formatHeader(state, width, theme)),
+            );
+            expect(headerWidth, "header-width").toBeLessThanOrEqual(width);
+
+            const bar = formatPromptBar(state, width, "cursor", theme);
+            const barWidth =
+                (bar.prefix === ""
+                    ? 0
+                    : Bun.stringWidth(plainText(bar.prefix))) +
+                (bar.status === ""
+                    ? 0
+                    : Bun.stringWidth(plainText(bar.status)));
+            expect(barWidth, "prompt-bar-width").toBeLessThanOrEqual(width);
+
+            const footerWidth = Bun.stringWidth(
+                plainText(formatFooter(state, width, "cursor", theme)),
+            );
+            expect(footerWidth, "footer-width").toBeLessThanOrEqual(width);
         },
     ),
 );

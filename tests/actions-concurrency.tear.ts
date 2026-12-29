@@ -73,6 +73,7 @@ interface PendingSync {
 interface ActionsHostApp {
     state: UIState;
     actions: ReturnType<typeof createUIActions>;
+    now: number;
     disk: Map<string, Map<string, string>>;
     pendingClones: PendingOp<string>[];
     pendingPulls: PendingOp<"updated" | "up-to-date">[];
@@ -96,6 +97,7 @@ type Act =
     | { op: "copy" }
     | { op: "switchDir"; dir: string }
     | { op: "startSync" }
+    | { op: "focusReturn"; advanceMs: number }
     | { op: "signOut" }
     | { op: "loginPat"; login: string }
     | { op: "externalClone"; repo: string; dir: string }
@@ -172,6 +174,7 @@ const actionsHost = host<ActionsHostApp, Act, null, Snap>({
         const app: ActionsHostApp = {
             state,
             actions: null as unknown as ReturnType<typeof createUIActions>,
+            now: 100_000,
             disk,
             pendingClones: [],
             pendingPulls: [],
@@ -298,6 +301,7 @@ const actionsHost = host<ActionsHostApp, Act, null, Snap>({
                 return d.promise;
             },
             copyToClipboard: async () => true,
+            now: () => app.now,
         });
 
         app.actions = createUIActions({
@@ -365,6 +369,10 @@ const actionsHost = host<ActionsHostApp, Act, null, Snap>({
                 break;
             case "startSync":
                 void app.actions.startSync(true);
+                break;
+            case "focusReturn":
+                app.now += a.advanceMs;
+                app.actions.refreshOnFocus();
                 break;
             case "signOut":
                 app.actions.signOut();
@@ -540,6 +548,8 @@ export default test<Act, Record<string, never>, { app: typeof actionsHost }>({
             choice({ op: "loginPat", login: "alt" }),
             choice({ op: "externalClone", repo: "org/beta", dir: DIR_A }),
             choice({ op: "externalDelete", repo: "org/alpha", dir: DIR_A }),
+            choice({ op: "focusReturn", advanceMs: 3_000 }, 2),
+            choice({ op: "focusReturn", advanceMs: 35_000 }, 2),
         ];
         if (s.mode === "confirm-delete") {
             list.push(choice({ op: "confirmDelete" }, 4));

@@ -232,8 +232,52 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     const rowPool: TextRenderable[] = [];
     const rowCache: RowCache[] = [];
 
+    function getChromeLayout(): {
+        readonly showHeader: boolean;
+        readonly showPrompt: boolean;
+        readonly showFooter: boolean;
+        readonly listRows: number;
+    } {
+        const height = Math.max(1, Number(renderer.height));
+        if (height >= CHROME_ROWS + 1) {
+            return {
+                showHeader: true,
+                showPrompt: true,
+                showFooter: true,
+                listRows: height - CHROME_ROWS,
+            };
+        }
+        if (height === 3) {
+            return {
+                showHeader: true,
+                showPrompt: true,
+                showFooter: false,
+                listRows: 1,
+            };
+        }
+        if (height === 2) {
+            return {
+                showHeader: false,
+                showPrompt: true,
+                showFooter: false,
+                listRows: 1,
+            };
+        }
+        const promptOnly =
+            state.mode.kind === "filter" ||
+            state.mode.kind === "config-dir" ||
+            state.mode.kind === "confirm-delete" ||
+            state.mode.kind === "auth-pat";
+        return {
+            showHeader: false,
+            showPrompt: promptOnly,
+            showFooter: false,
+            listRows: promptOnly ? 0 : 1,
+        };
+    }
+
     function getListHeight(): number {
-        return Math.max(1, Number(renderer.height) - CHROME_ROWS);
+        return Math.max(1, getChromeLayout().listRows);
     }
 
     if (
@@ -312,6 +356,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             editorLabel,
             theme,
         );
+        promptPrefix.visible = formatted.prefix !== "";
         promptInput.visible = formatted.showInput;
         statusText.visible = !formatted.showInput;
         promptPrefix.content = formatted.prefix;
@@ -322,13 +367,14 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         }
     }
 
-    function renderList(listHeight: number): void {
+    function renderList(listRows: number): void {
         const width = Math.max(MIN_LAYOUT_WIDTH, getRendererWidth());
-        ensureRowPool(listHeight);
+        ensureRowPool(listRows);
+        if (listRows === 0) return;
 
-        const staticLines = formatStaticView(state, theme);
+        const staticLines = formatStaticView(state, theme, listRows);
         if (staticLines) {
-            for (let i = 0; i < listHeight; i++) {
+            for (let i = 0; i < listRows; i++) {
                 const row = rowPool[i];
                 const cache = rowCache[i];
                 if (!row || !cache) continue;
@@ -339,7 +385,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
             return;
         }
 
-        for (let i = 0; i < listHeight; i++) {
+        for (let i = 0; i < listRows; i++) {
             const row = rowPool[i];
             const cache = rowCache[i];
             if (!row || !cache) continue;
@@ -397,13 +443,24 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
 
     function render(): void {
         if (state.destroyed) return;
-        const listHeight = getListHeight();
+        const layout = getChromeLayout();
         const width = getRendererWidth();
-        clampSelection(state, listHeight);
-        header.content = formatHeader(state, width, theme);
-        renderList(listHeight);
-        renderPromptBar();
-        footer.content = formatFooter(state, width, editorLabel, theme);
+        header.visible = layout.showHeader;
+        listBox.visible = layout.listRows > 0;
+        promptBar.visible = layout.showPrompt;
+        footer.visible = layout.showFooter;
+
+        clampSelection(state, Math.max(1, layout.listRows));
+        if (layout.showHeader) {
+            header.content = formatHeader(state, width, theme);
+        }
+        renderList(layout.listRows);
+        if (layout.showPrompt) {
+            renderPromptBar();
+        }
+        if (layout.showFooter) {
+            footer.content = formatFooter(state, width, editorLabel, theme);
+        }
     }
 
     function setMode(next: UIMode): void {
@@ -815,6 +872,16 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         }
     };
 
+    let wasBlurred = false;
+    const onBlur = () => {
+        wasBlurred = true;
+    };
+    const onFocus = () => {
+        if (!wasBlurred) return;
+        wasBlurred = false;
+        actions.refreshOnFocus();
+    };
+
     root.onMouseScroll = onMouseScroll;
     listBox.onMouseDown = onListMouseDown;
 
@@ -823,6 +890,8 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     renderer.keyInput.on("keypress", onKeyPress);
     renderer.keyInput.on("paste", onPaste);
     renderer.on("resize", render);
+    renderer.on(CliRenderEvents.BLUR, onBlur);
+    renderer.on(CliRenderEvents.FOCUS, onFocus);
     renderer.on(CliRenderEvents.PALETTE, applyTheme);
 
     const cleanup = () => {
@@ -837,6 +906,8 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         renderer.keyInput.off("keypress", onKeyPress);
         renderer.keyInput.off("paste", onPaste);
         renderer.off("resize", render);
+        renderer.off(CliRenderEvents.BLUR, onBlur);
+        renderer.off(CliRenderEvents.FOCUS, onFocus);
         renderer.off(CliRenderEvents.PALETTE, applyTheme);
         promptInput.off(InputRenderableEvents.INPUT, onInputChange);
         promptInput.off(InputRenderableEvents.ENTER, onInputEnter);
