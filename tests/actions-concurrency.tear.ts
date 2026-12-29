@@ -548,7 +548,7 @@ export default test<Act, Record<string, never>, { app: typeof actionsHost }>({
             choice({ op: "loginPat", login: "alt" }),
             choice({ op: "externalClone", repo: "org/beta", dir: DIR_A }),
             choice({ op: "externalDelete", repo: "org/alpha", dir: DIR_A }),
-            choice({ op: "focusReturn", advanceMs: 3_000 }, 2),
+            choice({ op: "focusReturn", advanceMs: 0 }, 2),
             choice({ op: "focusReturn", advanceMs: 35_000 }, 2),
         ];
         if (s.mode === "confirm-delete") {

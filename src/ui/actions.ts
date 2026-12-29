@@ -71,7 +71,6 @@ export interface UIDeps {
 
 const PROGRESS_THROTTLE_MS = 40;
 const DEFAULT_STATUS_TIMEOUT_MS = 4_000;
-const FOCUS_LOCAL_COOLDOWN_MS = 2_000;
 const FOCUS_SYNC_COOLDOWN_MS = 30_000;
 
 interface ActionsContext {
@@ -88,17 +87,6 @@ interface ActionsContext {
 
 function getErrorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
-}
-
-function sameLocalRepos(
-    a: ReadonlyMap<string, string>,
-    b: ReadonlyMap<string, string>,
-): boolean {
-    if (a.size !== b.size) return false;
-    for (const [key, value] of a) {
-        if (b.get(key) !== value) return false;
-    }
-    return true;
 }
 
 export function createUIDeps(overrides?: Partial<UIDeps>): UIDeps {
@@ -143,8 +131,7 @@ export function createUIActions(ctx: ActionsContext) {
     let statusTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingKeychainOp: Promise<void> = Promise.resolve();
     let terminalHandoffActive = false;
-    let lastLocalRefreshAt: number | null = null;
-    let lastSyncAt: number | null = null;
+    let lastSyncAt = -Infinity;
 
     function enqueueKeychainOp<T>(fn: () => Promise<T>): Promise<T> {
         const result = pendingKeychainOp.then(fn, fn);
@@ -435,11 +422,7 @@ export function createUIActions(ctx: ActionsContext) {
             if (state.sync === controller) {
                 state.sync = null;
             }
-            const syncedAt = deps.now();
-            lastSyncAt = syncedAt;
-            if (state.repos.length > 0) {
-                lastLocalRefreshAt = syncedAt;
-            }
+            lastSyncAt = deps.now();
             if (hadReposAtStart) {
                 ctx.render();
             } else {
@@ -1131,36 +1114,27 @@ export function createUIActions(ctx: ActionsContext) {
             return;
         }
 
-        const now = deps.now();
-        if (
-            state.repos.length > 0 &&
-            (lastLocalRefreshAt === null ||
-                now - lastLocalRefreshAt >= FOCUS_LOCAL_COOLDOWN_MS)
-        ) {
-            lastLocalRefreshAt = now;
-            const nextLocal = matchLocalRepos(
+        if (state.repos.length > 0) {
+            const prevSelectedFullName = getSelectedRepo(state)?.fullName;
+            state.localRepos = matchLocalRepos(
                 deps.discoverLocalRepos(state.config.cloneDir),
                 state.repos,
             );
-            if (!sameLocalRepos(state.localRepos, nextLocal)) {
-                const prevSelectedFullName = getSelectedRepo(state)?.fullName;
-                state.localRepos = nextLocal;
-                if (state.localOnly) {
-                    recomputeFilter(
-                        state,
-                        ctx.getListHeight(),
-                        true,
-                        prevSelectedFullName,
-                    );
-                }
-                ctx.render();
+            if (state.localOnly) {
+                recomputeFilter(
+                    state,
+                    ctx.getListHeight(),
+                    true,
+                    prevSelectedFullName,
+                );
             }
+            ctx.render();
         }
 
         if (
             state.session &&
             !state.sync &&
-            (lastSyncAt === null || now - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS)
+            deps.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS
         ) {
             void startSync();
         }

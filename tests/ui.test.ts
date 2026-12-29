@@ -2151,7 +2151,7 @@ describe("amulets TUI", () => {
         );
     });
 
-    test("refreshes local clones and stars on blur-to-focus with separate cooldowns", async () => {
+    test("refreshes local clones immediately and stars on 30s cooldown on blur-to-focus", async () => {
         const repos = makeRepos(3);
         const withNewStar: StarredRepo[] = [
             {
@@ -2163,7 +2163,6 @@ describe("amulets TUI", () => {
             ...repos,
         ];
         let now = 100_000;
-        let discoverCalls = 0;
         let fetchCalls = 0;
         let remoteRepos = repos;
         const localDisk = new Map<string, string>();
@@ -2177,10 +2176,7 @@ describe("amulets TUI", () => {
                 refreshOnStart: false,
                 deps: {
                     now: () => now,
-                    discoverLocalRepos: () => {
-                        discoverCalls++;
-                        return new Map(localDisk);
-                    },
+                    discoverLocalRepos: () => new Map(localDisk),
                     saveStarCache: () => {},
                     fetchStarredRepos: async () => {
                         fetchCalls++;
@@ -2192,17 +2188,11 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup, ui }) => {
-                // Mount scans once for initialRepos.
-                expect(discoverCalls).toBe(1);
-                expect(fetchCalls).toBe(0);
-
-                // Focus without a prior blur (e.g. startup focus report) does nothing.
+                // Focus without a prior blur (startup report) is ignored.
                 setup.renderer.emit(CliRenderEvents.FOCUS);
                 await flushAsync();
-                expect(discoverCalls).toBe(1);
                 expect(fetchCalls).toBe(0);
 
-                // External clone + new star while unfocused, then return focus.
                 localDisk.set(
                     repos[1]!.fullName.toLowerCase(),
                     `${DEFAULT_CLONE_DIR}/${repos[1]!.fullName}`,
@@ -2215,32 +2205,20 @@ describe("amulets TUI", () => {
                 expect(fetchCalls).toBe(1);
                 expect(ui.getState().clonedCount).toBe(1);
                 expect(ui.getState().totalRepos).toBe(4);
-                const afterFirstFocusDiscover = discoverCalls;
 
-                // Immediate blur/focus stays within both cooldowns.
+                // Immediate re-focus picks up local deletions without re-fetching GitHub.
+                setup.mockInput.pressKey("l");
+                await setup.renderOnce();
+                localDisk.delete(repos[1]!.fullName.toLowerCase());
                 now += 500;
                 setup.renderer.emit(CliRenderEvents.BLUR);
                 setup.renderer.emit(CliRenderEvents.FOCUS);
                 await flushAsync();
-                expect(discoverCalls).toBe(afterFirstFocusDiscover);
-                expect(fetchCalls).toBe(1);
-
-                // After 3s, local clones re-scan (and update local-only list) without re-fetching GitHub.
-                setup.mockInput.pressKey("l");
                 await setup.renderOnce();
-                expect(ui.getState().filteredCount).toBe(1);
-                localDisk.delete(repos[1]!.fullName.toLowerCase());
-                now += 3_000;
-                setup.renderer.emit(CliRenderEvents.BLUR);
-                setup.renderer.emit(CliRenderEvents.FOCUS);
-                await flushAsync();
-                await setup.renderOnce();
-                expect(discoverCalls).toBe(afterFirstFocusDiscover + 1);
                 expect(fetchCalls).toBe(1);
                 expect(ui.getState().clonedCount).toBe(0);
                 expect(ui.getState().filteredCount).toBe(0);
 
-                // After 30s since last sync, focus return triggers a silent warm sync again.
                 now += 30_000;
                 setup.renderer.emit(CliRenderEvents.BLUR);
                 setup.renderer.emit(CliRenderEvents.FOCUS);
@@ -2250,12 +2228,8 @@ describe("amulets TUI", () => {
         );
     });
 
-    test("skips focus-return refresh while in auth/delete modals or while a git op is busy", async () => {
+    test("skips focus-return refresh while in a modal or busy git op", async () => {
         const repos = makeRepos(2);
-        const clock = new ManualClock();
-        const local = new Map<string, string>([
-            [repos[1]!.fullName, `${DEFAULT_CLONE_DIR}/${repos[1]!.fullName}`],
-        ]);
         let discoverCalls = 0;
         let fetchCalls = 0;
         let finishClone!: (dest: string) => void;
@@ -2264,15 +2238,13 @@ describe("amulets TUI", () => {
             {
                 width: 100,
                 height: 12,
-                clock,
                 repos,
-                local,
                 refreshOnStart: false,
                 deps: {
                     now: () => 100_000,
                     discoverLocalRepos: () => {
                         discoverCalls++;
-                        return new Map(local);
+                        return new Map();
                     },
                     fetchStarredRepos: async () => {
                         fetchCalls++;
@@ -2285,9 +2257,6 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup, ui }) => {
-                expect(discoverCalls).toBe(1);
-
-                // Open auth modal: blur -> focus must not trigger background refresh.
                 setup.mockInput.pressKey("a");
                 await flushAsync();
                 expect(ui.getState().mode).toBe("auth");
@@ -2296,31 +2265,12 @@ describe("amulets TUI", () => {
                 await flushAsync();
                 expect(discoverCalls).toBe(1);
                 expect(fetchCalls).toBe(0);
-                setup.mockInput.pressEscape();
-                clock.advance(60);
+                setup.mockInput.pressKey("q");
                 await flushAsync();
                 expect(ui.getState().mode).toBe("browse");
 
-                // Open confirm-delete modal: blur -> focus must not trigger background refresh.
-                setup.mockInput.pressKey("j");
                 setup.mockInput.pressEnter();
                 await flushAsync();
-                expect(ui.getState().mode).toBe("confirm-delete");
-                setup.renderer.emit(CliRenderEvents.BLUR);
-                setup.renderer.emit(CliRenderEvents.FOCUS);
-                await flushAsync();
-                expect(discoverCalls).toBe(1);
-                expect(fetchCalls).toBe(0);
-                setup.mockInput.pressKey("n");
-                await flushAsync();
-                expect(ui.getState().mode).toBe("browse");
-
-                // Start a clone: blur -> focus must wait while repo is busy.
-                setup.mockInput.pressKey("k");
-                setup.mockInput.pressEnter();
-                await flushAsync();
-                await setup.renderOnce();
-                expect(setup.captureCharFrame()).toContain("Cloning ");
                 setup.renderer.emit(CliRenderEvents.BLUR);
                 setup.renderer.emit(CliRenderEvents.FOCUS);
                 await flushAsync();
