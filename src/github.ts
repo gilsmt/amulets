@@ -19,7 +19,7 @@ export interface StarredRepo {
     readonly sshUrl: string;
 }
 
-export interface StarCache {
+interface StarCache {
     readonly version: 1;
     readonly login: string;
     readonly fetchedAt: string;
@@ -27,7 +27,7 @@ export interface StarCache {
     readonly repos: StarredRepo[];
 }
 
-export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class GitHubApiError extends Error {
     readonly status: number;
@@ -40,11 +40,12 @@ export class GitHubApiError extends Error {
 }
 
 export const STAR_CACHE_TTL_MS = 60 * 60 * 1000;
+export const GITHUB_API = "https://api.github.com";
 
 const GITHUB_USER_AGENT = "amulets";
 const REQUEST_TIMEOUT_MS = 20_000;
 const STARS_PAGE_SIZE = 100;
-const GITHUB_GRAPHQL = "https://api.github.com/graphql";
+const GITHUB_GRAPHQL = `${GITHUB_API}/graphql`;
 const SAFE_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const UNSAFE_CACHE_KEY_RE = /[^a-zA-Z0-9._-]/g;
 const GITHUB_HTTPS_RE =
@@ -126,7 +127,7 @@ interface GraphQLStarResponse {
 interface FetchStarredReposOptions {
     token: string;
     signal?: AbortSignal;
-    onPage?: (repos: StarredRepo[], loaded: number, total: number) => void;
+    onPage?: (repos: StarredRepo[]) => void;
     fetch?: FetchFn;
 }
 
@@ -501,7 +502,7 @@ export async function fetchStarredRepos(
         for (const repo of pageRepos) {
             repos.push(repo);
         }
-        options.onPage?.(pageRepos, repos.length, totalCount);
+        options.onPage?.(pageRepos);
 
         const nextCursor = starredRepositories.pageInfo.endCursor;
         if (!starredRepositories.pageInfo.hasNextPage || !nextCursor) {

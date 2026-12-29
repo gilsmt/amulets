@@ -65,7 +65,7 @@ interface PendingOp<T> {
 }
 
 interface PendingSync {
-    onPage?: (repos: StarredRepo[], loaded: number, total: number) => void;
+    onPage?: (repos: StarredRepo[]) => void;
     deferred: Deferred<{ repos: StarredRepo[]; totalCount: number }>;
     aborted: boolean;
 }
@@ -461,7 +461,7 @@ const actionsHost = host<ActionsHostApp, Act, null, Snap>({
             case "deliverSyncPage": {
                 const sync = app.pendingSyncs[0];
                 if (sync && !sync.aborted) {
-                    sync.onPage?.(REPOS_SUBSET, 2, 3);
+                    sync.onPage?.(REPOS_SUBSET);
                 }
                 break;
             }

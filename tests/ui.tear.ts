@@ -51,7 +51,7 @@ function makeRepos(count: number, prefix = "repo"): StarredRepo[] {
 
 interface PendingSync {
     id: number;
-    onPage?: (repos: StarredRepo[], loaded: number, total: number) => void;
+    onPage?: (repos: StarredRepo[]) => void;
     deferred: Deferred<{ repos: StarredRepo[]; totalCount: number }>;
     aborted: boolean;
 }
@@ -358,8 +358,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
             case "deliverSyncPage": {
                 const sync = app.pendingSyncs[0];
                 if (sync && !sync.aborted) {
-                    const page = makeRepos(2, "repo");
-                    sync.onPage?.(page, page.length, 4);
+                    sync.onPage?.(makeRepos(2, "repo"));
                 }
                 break;
             }
@@ -367,7 +366,7 @@ const appHost = host<AppInstance, Act, null, Snap>({
                 const sync = app.pendingSyncs.shift();
                 if (sync && !sync.aborted) {
                     const list = makeRepos(4, "repo");
-                    sync.onPage?.(list, list.length, list.length);
+                    sync.onPage?.(list);
                     sync.deferred.resolve({
                         repos: list,
                         totalCount: list.length,

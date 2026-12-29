@@ -1920,10 +1920,10 @@ describe("amulets TUI", () => {
                 deps: {
                     saveStarCache: () => {},
                     fetchStarredRepos: ({ onPage }) => {
-                        onPage?.(page1, page1.length, 3);
+                        onPage?.(page1);
                         return new Promise((resolve) => {
                             emitPage2 = () => {
-                                onPage?.(page2, 3, 3);
+                                onPage?.(page2);
                             };
                             finishSync = () => {
                                 resolve({
@@ -2034,8 +2034,8 @@ describe("amulets TUI", () => {
                     saveStarCache: () => {},
                     fetchStarredRepos: ({ onPage }) =>
                         new Promise((resolve) => {
-                            emitPage1 = () => onPage?.([repos[0]!], 1, 2);
-                            emitPage2 = () => onPage?.([repos[1]!], 2, 2);
+                            emitPage1 = () => onPage?.([repos[0]!]);
+                            emitPage2 = () => onPage?.([repos[1]!]);
                             finishSync = () =>
                                 resolve({ repos, totalCount: 2 });
                         }),

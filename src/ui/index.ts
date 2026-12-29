@@ -174,7 +174,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
 
     const promptPrefix = new TextRenderable(renderer, {
         id: "amulets-prompt-prefix",
-        height: 1,
+        height: PROMPT_BAR_HEIGHT,
         flexShrink: 0,
         wrapMode: "none",
         selectable: false,
@@ -199,7 +199,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     const statusText = new TextRenderable(renderer, {
         id: "amulets-status-text",
         flexGrow: 1,
-        height: 1,
+        height: PROMPT_BAR_HEIGHT,
         wrapMode: "none",
         selectable: false,
         fg: theme.text,
@@ -402,8 +402,8 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     function render(): void {
         if (state.destroyed) return;
         const height = Number(renderer.height);
-        header.visible = height >= 3;
-        footer.visible = height >= 4;
+        header.visible = height >= HEADER_HEIGHT + PROMPT_BAR_HEIGHT + 1;
+        footer.visible = height >= CHROME_ROWS + 1;
         const listHeight = getListHeight();
         const width = getRendererWidth();
         clampSelection(state, listHeight);
@@ -882,7 +882,5 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
 
     return {
         getState: () => getUISnapshot(state),
-        render,
-        cleanup,
     };
 }

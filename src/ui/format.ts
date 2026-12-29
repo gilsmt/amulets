@@ -360,20 +360,23 @@ export function formatPromptBar(
     }
 
     if (state.mode.kind === "auth-pat") {
-        const remaining = Math.max(0, safeWidth - 8);
+        const patPrefix = " token: ";
+        const fullHint = " hidden · ↵ save · esc cancel";
+        const shortHint = " ↵ save · esc";
+        const remaining = Math.max(0, safeWidth - patPrefix.length);
         const tokenLen = state.mode.token.length;
         const hint =
-            remaining >= 30
-                ? " hidden · ↵ save · esc cancel"
-                : remaining >= 14
-                  ? " ↵ save · esc"
+            remaining > fullHint.length
+                ? fullHint
+                : remaining > shortHint.length
+                  ? shortHint
                   : "";
         const bullets = "•".repeat(
             Math.min(tokenLen, Math.max(0, remaining - hint.length)),
         );
         return {
             showInput: false,
-            prefix: t`${bold(fg(theme.accent)(" token: "))}`,
+            prefix: t`${bold(fg(theme.accent)(patPrefix))}`,
             status:
                 tokenLen > 0
                     ? t`${fg(theme.text)(bullets)}${styleMuted(hint, theme)}`
@@ -383,14 +386,20 @@ export function formatPromptBar(
     }
 
     if (state.mode.kind === "confirm-delete") {
-        const suffix = safeWidth >= 42 ? "? [y/↵] yes  [n/esc] no" : "? [y/n]";
+        const deletePrefix = " delete ";
+        const fullSuffix = "? [y/↵] yes  [n/esc] no";
+        const suffix =
+            safeWidth >=
+            deletePrefix.length + fullSuffix.length + MIN_PROMPT_PREFIX_WIDTH
+                ? fullSuffix
+                : "? [y/n]";
         const shortTarget = truncate(
             shortenPath(state.mode.targetPath),
-            Math.max(0, safeWidth - 8 - suffix.length),
+            Math.max(0, safeWidth - deletePrefix.length - suffix.length),
         );
         return {
             showInput: false,
-            prefix: t`${bold(fg(theme.red)(" delete "))}`,
+            prefix: t`${bold(fg(theme.red)(deletePrefix))}`,
             status: t`${fg(theme.text)(shortTarget)}${fg(theme.red)(suffix)}`,
             placeholder: "",
         };
@@ -488,11 +497,12 @@ export function formatPromptBar(
         return { text, width: used };
     };
 
+    const githubLabel = "[o] github";
     const githubUrl = tryGetGitHubRepoUrl(selected);
     const githubAction = githubUrl
-        ? link(githubUrl)(fg(theme.accent)("[o] github"))
-        : fg(theme.accent)("[o] github");
-    const githubHintWidth = "  [o] github".length;
+        ? link(githubUrl)(fg(theme.accent)(githubLabel))
+        : fg(theme.accent)(githubLabel);
+    const githubHintWidth = githubLabel.length + 2;
 
     const localPath = state.localRepos.get(selected.fullName);
     if (localPath) {

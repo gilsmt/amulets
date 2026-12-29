@@ -942,7 +942,7 @@ export function createUIActions(ctx: ActionsContext) {
     ): Promise<void> {
         const session = await enqueueKeychainOp(async () => {
             if (isAuthStale(controller)) {
-                throw new Error("Authentication cancelled");
+                return null;
             }
             const saved = await deps.verifyAndSaveToken(
                 token,
@@ -952,11 +952,11 @@ export function createUIActions(ctx: ActionsContext) {
                 if (state.session?.source !== "keychain") {
                     await deps.deleteKeychainToken().catch(() => {});
                 }
-                throw new Error("Authentication cancelled");
+                return null;
             }
             return saved;
         });
-        if (isAuthStale(controller)) return;
+        if (!session || isAuthStale(controller)) return;
         applyAuthSession(session, message(session.login));
     }
 
@@ -1152,7 +1152,6 @@ export function createUIActions(ctx: ActionsContext) {
     return {
         assignStatus,
         clearStatus,
-        setStatus,
         cancelPendingAuth,
         cancelActiveGitOps,
         startSync,

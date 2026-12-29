@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getXdgDir, shortenPath, writeFileAtomic } from "./fs.ts";
 
-export type HistoryAction = "cloned" | "opened" | "browser" | "deleted";
+const HISTORY_ACTIONS = ["cloned", "opened", "browser", "deleted"] as const;
+
+export type HistoryAction = (typeof HISTORY_ACTIONS)[number];
 
 export interface HistoryEntry {
     readonly repo: string;
@@ -12,13 +14,6 @@ export interface HistoryEntry {
 }
 
 export const MAX_HISTORY_ENTRIES = 100;
-
-const HISTORY_ACTIONS: readonly HistoryAction[] = [
-    "cloned",
-    "opened",
-    "browser",
-    "deleted",
-];
 
 const VALID_ACTIONS = new Set<HistoryAction>(HISTORY_ACTIONS);
 

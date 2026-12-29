@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { secrets } from "bun";
 import { getCacheDir, writeFileAtomic } from "./fs.ts";
-import { fetchGitHubJson } from "./github.ts";
+import { fetchGitHubJson, GITHUB_API } from "./github.ts";
 
-export type AuthSource = "env" | "gh" | "keychain";
+type AuthSource = "env" | "gh" | "keychain";
 
 export interface AuthSession {
     readonly token: string;
@@ -24,7 +24,6 @@ export interface DeviceCode {
 
 const KEYCHAIN_SERVICE = "amulets";
 const KEYCHAIN_ACCOUNT = "github-token";
-const GITHUB_API = "https://api.github.com";
 const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
 const GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token";
 const GH_TOKEN_TIMEOUT_MS = 5_000;
