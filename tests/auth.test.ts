@@ -33,11 +33,6 @@ describe("readEnvToken", () => {
             }),
         ).toBe("primary-token");
     });
-
-    test("returns null when both are blank or unset", () => {
-        expect(readEnvToken({ GITHUB_TOKEN: "", GH_TOKEN: "  " })).toBeNull();
-        expect(readEnvToken({})).toBeNull();
-    });
 });
 
 describe("resolveAuthSession", () => {

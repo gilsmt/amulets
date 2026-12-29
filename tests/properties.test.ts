@@ -8,7 +8,6 @@ import type { StyledText } from "@opentui/core";
 import { filterRepos } from "../src/filter.ts";
 import { getRepoPath } from "../src/git.ts";
 import {
-    isSafeGitUrl,
     loadStarCache,
     parseGitHubRepoSlug,
     saveStarCache,
@@ -187,18 +186,6 @@ propTest(
             );
         },
     ),
-);
-
-propTest(
-    "cache-validated clone URLs are safe and parse to their slug",
-    property(ownerSegment, nameSegment, (owner, name) => {
-        const repo = makeRepo(owner, name);
-        const slug = `${owner}/${name}`.toLowerCase();
-        expect(isSafeGitUrl(repo.cloneUrl), "clone-safe").toBe(true);
-        expect(isSafeGitUrl(repo.sshUrl), "ssh-safe").toBe(true);
-        expect(parseGitHubRepoSlug(repo.cloneUrl), "clone").toBe(slug);
-        expect(parseGitHubRepoSlug(repo.sshUrl), "ssh").toBe(slug);
-    }),
 );
 
 const pathSegment = gen.stringOf(

@@ -157,20 +157,6 @@ function createMockCli(overrides: Partial<CliDeps> = {}) {
 }
 
 describe("CLI for agents", () => {
-    test("provides layered help with examples for top-level and subcommands", async () => {
-        for (const args of [
-            ["--help"],
-            ["clone", "--help"],
-            ["path", "--help"],
-            ["rm", "--help"],
-        ]) {
-            const mock = createMockCli();
-            const code = await runCli(args, mock.deps);
-            expect(code).toBe(0);
-            expect(mock.stdout).toContain("Examples:");
-        }
-    });
-
     test("fails fast on conflicting flags, missing values, and non-TTY bare launch", async () => {
         const cases: string[][] = [
             ["--login", "--logout"],

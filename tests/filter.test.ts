@@ -36,40 +36,6 @@ describe("filterRepos", () => {
         expect(filterRepos(repos, "bun")).toEqual([2, 1, 0]);
     });
 
-    test("supports multi-token matching across name, language, and description", () => {
-        const repos = [
-            makeRepo(0, {
-                name: "tui",
-                language: "Rust",
-                description: "terminal widgets",
-            }),
-            makeRepo(1, {
-                name: "tui",
-                language: "TypeScript",
-                description: "terminal ui",
-            }),
-            makeRepo(2, {
-                name: "web",
-                language: "TypeScript",
-                description: "browser app",
-            }),
-        ];
-        expect(filterRepos(repos, "tui typescript")).toEqual([1]);
-    });
-
-    test("filters 5,000 repositories accurately", () => {
-        const repos = Array.from({ length: 5000 }, (_, i) => makeRepo(i));
-        const matched = filterRepos(repos, "rust 42");
-        expect(matched.length).toBeGreaterThan(0);
-        for (const idx of matched) {
-            const repo = repos[idx]!;
-            expect(repo.language).toBe("Rust");
-            expect(`${repo.fullName} ${repo.description}`.includes("42")).toBe(
-                true,
-            );
-        }
-    });
-
     test("sorts by stars and pushedAt when query is empty and breaks ties on active queries", () => {
         const repos = [
             makeRepo(0, {

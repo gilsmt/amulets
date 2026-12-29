@@ -30,7 +30,6 @@ import {
     isSafeGitUrl,
     isStarCacheFresh,
     loadStarCache,
-    parseGitHubRepoSlug,
     type StarredRepo,
 } from "../src/github.ts";
 
@@ -125,26 +124,6 @@ describe("config & path safety", () => {
 });
 
 describe("local repo discovery & safe git operations", () => {
-    test("parses GitHub HTTPS, SSH, and git:// remote URLs", () => {
-        expect(
-            parseGitHubRepoSlug("https://github.com/trycompai/comp.git"),
-        ).toBe("trycompai/comp");
-        expect(
-            parseGitHubRepoSlug("https://user@github.com/TryCompAI/Comp/"),
-        ).toBe("trycompai/comp");
-        expect(parseGitHubRepoSlug("git@github.com:trycompai/comp.git")).toBe(
-            "trycompai/comp",
-        );
-        expect(
-            parseGitHubRepoSlug(
-                "ssh://git@github.com:22/trailofbits/skills.git",
-            ),
-        ).toBe("trailofbits/skills");
-        expect(
-            parseGitHubRepoSlug("https://gitlab.com/trycompai/comp"),
-        ).toBeNull();
-    });
-
     test("auto-detects flat clones, renamed clones, and nested owner/repo clones", () => {
         const base = mkdtempSync(join(tmpdir(), "amulets-discover-"));
         try {

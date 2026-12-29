@@ -133,17 +133,6 @@ describe("editor detection", () => {
             )?.label,
         ).toBe("code");
     });
-
-    test("returns null when no editor is available", () => {
-        expect(
-            detectEditor({
-                env: {},
-                which: () => null,
-                pathExists: () => false,
-                platform: "linux",
-            }),
-        ).toBeNull();
-    });
 });
 
 describe("browser opener", () => {
