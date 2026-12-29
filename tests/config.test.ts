@@ -159,7 +159,6 @@ describe("local repo discovery & safe git operations", () => {
             );
             expect(found.has("other/missing")).toBe(false);
 
-            // scan=false checks only the O(1) canonical path without walking cloneDir.
             expect(
                 findLocalRepoPath(base, repos[2]!, false)?.endsWith(
                     "/acme/widget",
@@ -192,7 +191,6 @@ describe("local repo discovery & safe git operations", () => {
             const firstPath = findLocalRepoPath(base, repo);
             expect(firstPath?.endsWith("/trycompai/comp")).toBe(true);
 
-            // Deleting the canonical duplicate leaves the original flat clone intact and discoverable.
             await deleteLocalRepo(base, firstPath!);
             expect(existsSync(nestedComp)).toBe(false);
             expect(existsSync(flatComp)).toBe(true);
@@ -1032,7 +1030,6 @@ exit 1
             const second = await pullLocalRepo(cloneDir, repoPath);
             expect(second).toBe("updated");
 
-            // Refuses paths outside cloneDir.
             await expect(pullLocalRepo(cloneDir, root)).rejects.toThrow();
         } finally {
             if (prevPath === undefined) {

@@ -352,7 +352,6 @@ describe("amulets TUI", () => {
                 expect(frame).toContain("[e] code");
                 expect(frame).toContain("[o] github");
 
-                // Unbound Ctrl shortcuts are ignored in browse mode.
                 setup.mockInput.pressKey("q", { ctrl: true });
                 setup.mockInput.pressKey("p", { ctrl: true });
                 setup.mockInput.pressKey("a", { ctrl: true });
@@ -362,7 +361,6 @@ describe("amulets TUI", () => {
                 expect(savedConfigs).toBe(0);
                 expect(ui.getState().selectedIdx).toBe(0);
 
-                // Page and top/bottom navigation clear active status banners.
                 for (const nav of [
                     () => setup.mockInput.pressKey("d", { ctrl: true }),
                     () => setup.mockInput.pressKey("u", { ctrl: true }),
@@ -1597,7 +1595,6 @@ describe("amulets TUI", () => {
                     "Cloning org-0/repo-0",
                 );
 
-                // Navigate to repo-1 while repo-0 clones in the background.
                 setup.mockInput.pressKey("j");
                 await setup.renderOnce();
                 progressByRepo.get("org-0/repo-0")?.("Receiving objects: 42%");
@@ -1607,7 +1604,6 @@ describe("amulets TUI", () => {
                 expect(browsingFrame).not.toContain("Receiving objects: 42%");
                 expect(browsingFrame).toContain("clone →");
 
-                // Navigate back to repo-0 and confirm latest progress is visible.
                 setup.mockInput.pressKey("k");
                 await setup.renderOnce();
                 expect(setup.captureCharFrame()).toContain(
@@ -1648,7 +1644,6 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup }) => {
-                // Start copy on repo-0, then move to repo-1 and copy repo-1 before repo-0 resolves.
                 setup.mockInput.pressKey("y");
                 setup.mockInput.pressKey("j");
                 setup.mockInput.pressKey("y");
@@ -1666,14 +1661,12 @@ describe("amulets TUI", () => {
                     "Copied https://github.com/org-0/repo-0",
                 );
 
-                // Transient "ok" status auto-clears back to repo actions.
                 await Bun.sleep(50);
                 await setup.renderOnce();
                 const clearedFrame = setup.captureCharFrame();
                 expect(clearedFrame).not.toContain("Copied");
                 expect(clearedFrame).toContain("[o] github");
 
-                // Errors persist past the auto-clear timeout.
                 setup.mockInput.pressEnter();
                 await flushAsync();
                 await setup.renderOnce();
@@ -1785,13 +1778,11 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup, ui }) => {
-                // Start cloning repo-0 while filter "repo" is active.
                 setup.mockInput.pressEnter();
                 await flushAsync();
                 await setup.renderOnce();
                 expect(cloneSignal?.aborted).toBe(false);
 
-                // First Esc cancels the clone without clearing the filter or exiting.
                 setup.mockInput.pressEscape();
                 clock.advance(60);
                 await flushAsync();
@@ -1803,14 +1794,12 @@ describe("amulets TUI", () => {
                     "Cancelled org-0/repo-0.",
                 );
 
-                // Second Esc clears the active filter without exiting.
                 setup.mockInput.pressEscape();
                 clock.advance(60);
                 await setup.renderOnce();
                 expect(ui.getState().query).toBe("");
                 expect(exited).toBe(0);
 
-                // Start cloning again; first q cancels it, second q exits.
                 setup.mockInput.pressEnter();
                 await flushAsync();
                 await setup.renderOnce();
@@ -1825,7 +1814,6 @@ describe("amulets TUI", () => {
                     "Cancelled org-0/repo-0.",
                 );
 
-                // Move to cloned repo-1, start pull; first Ctrl-C cancels it, second exits.
                 setup.mockInput.pressKey("j");
                 setup.mockInput.pressKey("u");
                 await flushAsync();
@@ -1875,7 +1863,6 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup, ui, local }) => {
-                // Start deleting org-0/repo-0, then move cursor to org-1/repo-1.
                 setup.mockInput.pressEnter();
                 await setup.renderOnce();
                 setup.mockInput.pressKey("y");
@@ -1890,11 +1877,9 @@ describe("amulets TUI", () => {
                 await flushAsync();
                 await setup.renderOnce();
 
-                // org-0/repo-0 vanished above the cursor; selection must stay on org-1/repo-1.
                 expect(ui.getState().selectedIdx).toBe(0);
                 expect(setup.captureCharFrame()).toContain("❯ ● org-1/repo-1");
 
-                // Start cloning org-0/repo-0 in all-repos view, return to local-only on org-2/repo-2.
                 setup.mockInput.pressKey("l");
                 await setup.renderOnce();
                 setup.mockInput.pressEnter();
@@ -1913,7 +1898,6 @@ describe("amulets TUI", () => {
                 await flushAsync();
                 await setup.renderOnce();
 
-                // org-0/repo-0 appeared ahead of the cursor; selection must stay on org-2/repo-2.
                 expect(ui.getState().selectedIdx).toBe(2);
                 expect(setup.captureCharFrame()).toContain("❯ ● org-2/repo-2");
             },
@@ -1954,14 +1938,12 @@ describe("amulets TUI", () => {
             async ({ setup, ui }) => {
                 await flushAsync();
                 await setup.renderOnce();
-                // Sort by stars ([repo-0 (50), repo-1 (10)]) and select repo-1.
                 setup.mockInput.pressKey("s");
                 setup.mockInput.pressKey("j");
                 await setup.renderOnce();
                 expect(ui.getState().selectedIdx).toBe(1);
                 expect(setup.captureCharFrame()).toContain("❯   org-1/repo-1");
 
-                // Page 2 streams in repo-2 (500 stars) ahead of repo-1.
                 emitPage2();
                 await setup.renderOnce();
                 expect(ui.getState().selectedIdx).toBe(2);
@@ -2006,7 +1988,6 @@ describe("amulets TUI", () => {
             async ({ setup }) => {
                 expect(discoverCalls).toBe(0);
 
-                // Changing cloneDir while empty must not scan disk.
                 setup.mockInput.pressKey("c");
                 await setup.renderOnce();
                 setup.mockInput.pressKey("u", { ctrl: true });
@@ -2016,7 +1997,6 @@ describe("amulets TUI", () => {
                 await setup.renderOnce();
                 expect(discoverCalls).toBe(0);
 
-                // Signing in with no cached stars and 0 remote stars must not scan disk.
                 setup.mockInput.pressKey("a");
                 await setup.renderOnce();
                 setup.mockInput.pressKey("t");
@@ -2062,7 +2042,6 @@ describe("amulets TUI", () => {
                 },
             },
             async ({ setup, ui }) => {
-                // Before the first page arrives, cold sync has no repos to match yet.
                 expect(discoverCalls).toBe(0);
 
                 emitPage1();
@@ -2070,7 +2049,6 @@ describe("amulets TUI", () => {
                 expect(discoverCalls).toBe(1);
                 expect(ui.getState().clonedCount).toBe(0);
 
-                // Subsequent streamed pages reuse the single cold-sync scan.
                 emitPage2();
                 await setup.renderOnce();
                 expect(discoverCalls).toBe(1);
@@ -2206,7 +2184,6 @@ describe("amulets TUI", () => {
                 expect(ui.getState().clonedCount).toBe(1);
                 expect(ui.getState().totalRepos).toBe(4);
 
-                // Immediate re-focus picks up local deletions without re-fetching GitHub.
                 setup.mockInput.pressKey("l");
                 await setup.renderOnce();
                 localDisk.delete(repos[1]!.fullName.toLowerCase());

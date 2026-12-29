@@ -136,7 +136,6 @@ const gitFsHost = host<GitFsApp, Act, Reply, Snap>({
                     return { op: a.op, idx: a.idx, hadTarget: true, ok: true };
                 }
                 case "createConflictingNested": {
-                    // Directory named alice/alpha whose remote actually points to bob/alpha
                     const dir = join(app.realBase, "alice", "alpha");
                     if (!existsSync(dir)) {
                         mkdirSync(join(dir, ".git"), { recursive: true });

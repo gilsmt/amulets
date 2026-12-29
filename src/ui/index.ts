@@ -54,7 +54,6 @@ interface UIOptions {
     refreshOnStart?: boolean;
     onExit?: () => void;
     statusTimeoutMs?: number;
-    /** Optional dependency overrides for testing */
     deps?: Partial<UIDeps>;
 }
 
@@ -229,7 +228,6 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     root.add(footer);
     renderer.root.add(root);
 
-    // Allocate only enough row renderables to fill the terminal height.
     const rowPool: TextRenderable[] = [];
     const rowCache: RowCache[] = [];
 
@@ -868,7 +866,6 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     };
     renderer.once("destroy", cleanup);
 
-    // Render immediately with ANSI defaults, then apply surface tints if OSC palette queries respond.
     render();
     if (!isNoColorEnabled()) {
         void renderer

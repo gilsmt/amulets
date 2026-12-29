@@ -49,10 +49,6 @@ function compareBySortMode(
     return aIdx - bIdx;
 }
 
-/**
- * Every space-separated term must match name, language, or description.
- * Returns indices into `repos` sorted by score, with ties broken by `sortMode`.
- */
 export function filterRepos(
     repos: readonly StarredRepo[],
     query: string,

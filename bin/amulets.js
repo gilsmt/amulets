@@ -26,7 +26,7 @@ function isLinuxMusl() {
             return !report.header.glibcVersionRuntime;
         }
     } catch {
-        // Fall through to dynamic loader path check.
+        // process.report may be unavailable in restricted runtimes.
     }
     const loader = MUSL_LOADERS[process.arch];
     return loader ? existsSync(loader) : false;

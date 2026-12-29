@@ -40,7 +40,6 @@ function isControlChar(code: number): boolean {
     );
 }
 
-// Strip ANSI/OSC/DCS terminal escapes and non-whitespace control bytes while preserving ECMAScript whitespace normalization.
 function sanitizeRemoteText(str: string): string {
     const len = str.length;
     if (len === 0) return "";

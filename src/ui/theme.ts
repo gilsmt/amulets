@@ -81,12 +81,7 @@ export function isNoColorEnabled(
     return value !== undefined && value !== "";
 }
 
-/**
- * Uses ANSI indexed slots (SGR 38;5;n) and the terminal default foreground
- * (SGR 39) so colors match light and dark themes on the first frame.
- * When the terminal reports OSC 4/10/11/17 colors, derives chrome and
- * selection tints from its foreground and background.
- */
+// Use ANSI indexed slots (SGR 38;5;n) and default foreground (SGR 39) so colors match light and dark themes on the first frame.
 export function buildThemePalette(
     colors?: Partial<TerminalColors> | null,
     env: NodeJS.ProcessEnv = process.env,

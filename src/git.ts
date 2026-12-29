@@ -267,14 +267,9 @@ function resolveInDir(
 
     // Accept targets under either the logical or real base path, such as
     // /tmp and /private/tmp on macOS. Callers enforce real containment below.
-    let lexicallyContained = false;
     try {
         assertInDir(base, resolvedTarget);
-        lexicallyContained = true;
     } catch {
-        // Retry against realBase below.
-    }
-    if (!lexicallyContained) {
         assertInDir(realBase, resolvedTarget);
     }
     return { realBase, resolvedTarget };
@@ -406,12 +401,7 @@ export function tryGetRepoPath(
     }
 }
 
-/**
- * Finds flat `<cloneDir>/<repo>` and nested `<cloneDir>/<owner>/<repo>` clones
- * in one pass, mapped from lowercase `owner/repo` slug to absolute path.
- * Prefers nested canonical paths over flat clones so deleting a duplicate
- * leaves the original intact.
- */
+// Prefer nested canonical paths over flat clones so deleting a duplicate leaves the original intact.
 export function discoverLocalRepos(cloneDir: string): Map<string, string> {
     const discovered = new Map<string, string>();
     const canonicalSlugs = new Set<string>();
@@ -734,7 +724,6 @@ export async function deleteLocalRepo(
         await rm(resolvedTarget, { recursive: true, force: false });
     }
 
-    // Clean up an empty owner directory for nested clones, never cloneDir itself.
     if (realParent !== realBase) {
         try {
             rmdirSync(parentDir);

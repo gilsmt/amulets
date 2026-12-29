@@ -72,7 +72,6 @@ describe("resolveAuthSession", () => {
         });
         expect(verifyCalls).toBe(1);
 
-        // Offline second launch with same token succeeds without calling /user.
         const second = await resolveAuthSession({
             readEnvToken: () => "ghp_secret_token_1",
             readKeychainToken: async () => null,
@@ -87,7 +86,6 @@ describe("resolveAuthSession", () => {
             source: "env",
         });
 
-        // A different token re-verifies against GitHub.
         const third = await resolveAuthSession({
             readEnvToken: () => "ghp_different_token_2",
             readKeychainToken: async () => null,
@@ -104,7 +102,6 @@ describe("resolveAuthSession", () => {
         });
         expect(verifyCalls).toBe(2);
 
-        // Clearing cached session forces re-verification.
         clearSessionCache();
         const fourth = await resolveAuthSession({
             readEnvToken: () => "ghp_different_token_2",
@@ -191,7 +188,6 @@ describe("resolveAuthSession", () => {
             /401/,
         );
 
-        // Because 401 cleared session.json, the next resolveAuthSession must re-verify.
         const second = await resolveAuthSession({
             readEnvToken: () => "ghp_revoked_token",
             readKeychainToken: async () => null,
