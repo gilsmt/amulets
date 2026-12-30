@@ -307,12 +307,12 @@ export function formatStaticView(
     }
 
     if (state.mode.kind === "auth-device") {
-        const uri = state.mode.device.verificationUri;
+        const { verificationUri } = state.mode.device;
         return [
             null,
             t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
             null,
-            t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
+            t`  ${fg(theme.text)("1. Open:")}  ${link(verificationUri)(bold(fg(theme.text)(verificationUri)))}`,
             t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
             null,
             t`  ${styleMuted("Waiting for browser authorization… (Esc to cancel)", theme)}`,
@@ -340,30 +340,30 @@ function fitRepoBadges(
     budget: number,
 ): { text: string; width: number } {
     let text = "";
-    let used = 0;
+    let width = 0;
     const sizeLabel = formatDiskUsage(repo.diskUsageKb);
     if (sizeLabel.length > 0) {
         const tag = ` · ${sizeLabel}`;
-        if (used + tag.length <= budget) {
+        if (width + tag.length <= budget) {
             text += tag;
-            used += tag.length;
+            width += tag.length;
         }
     }
     if (repo.isArchived) {
         const tag = " [archived]";
-        if (used + tag.length <= budget) {
+        if (width + tag.length <= budget) {
             text += tag;
-            used += tag.length;
+            width += tag.length;
         }
     }
     if (repo.isPrivate) {
         const tag = " [private]";
-        if (used + tag.length <= budget) {
+        if (width + tag.length <= budget) {
             text += tag;
-            used += tag.length;
+            width += tag.length;
         }
     }
-    return { text, width: used };
+    return { text, width };
 }
 
 function formatQueryPrefix(

@@ -573,20 +573,20 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
     );
     if (!outcome.ok) return outcome.exitCode;
 
-    const clonedPath = outcome.path;
-    trySaveHistoryEntry(deps, repo.fullName, "cloned", clonedPath);
+    const { path } = outcome;
+    trySaveHistoryEntry(deps, repo.fullName, "cloned", path);
 
     if (values.json) {
         writeJson(deps, {
             repo: repo.fullName,
-            path: clonedPath,
+            path,
             protocol: config.protocol,
             shallow: config.shallow,
             alreadyCloned: false,
             dryRun: false,
         });
     } else {
-        deps.writeStdout(`${clonedPath}\n`);
+        deps.writeStdout(`${path}\n`);
     }
     return 0;
 }
