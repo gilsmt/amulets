@@ -1,14 +1,17 @@
 import { bold, dim, fg, link, t, type StyledText } from "@opentui/core";
 import { shortenPath } from "../fs.ts";
 import { tryGetRepoPath } from "../git.ts";
-import { getGitHubRepoUrl, type StarredRepo } from "../github.ts";
-import { getSelectedRepo, type UIState } from "./state.ts";
+import {
+    getGitHubRepoUrl,
+    isValidGitHubRepo,
+    type StarredRepo,
+} from "../github.ts";
+import { getSelectedRepo, type StatusTone, type UIState } from "./state.ts";
 import type { ThemePalette } from "./theme.ts";
 
 export const MIN_LAYOUT_WIDTH = 20;
 
 const MIN_PROMPT_PREFIX_WIDTH = 10;
-const MIN_ROW_DESC_WIDTH = 40;
 const WHITESPACE_RUN_RE = /\s+/g;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -145,16 +148,6 @@ function styleMuted(text: string, theme: ThemePalette) {
         : dim(fg(theme.text)(text));
 }
 
-function tryGetGitHubRepoUrl(
-    repo: Pick<StarredRepo, "owner" | "name">,
-): string | null {
-    try {
-        return getGitHubRepoUrl(repo);
-    } catch {
-        return null;
-    }
-}
-
 export function formatHeader(
     state: UIState,
     width: number,
@@ -209,7 +202,7 @@ export function formatRow(
     const fixedPrefix = 4;
     const showLang = width >= 64;
     const showStars = width >= 50;
-    const showDesc = width >= MIN_ROW_DESC_WIDTH;
+    const showDesc = width >= 40;
     const langWidth = showLang ? 12 : 0;
     const starsWidth = showStars ? 7 : 0;
     const availableForName = Math.max(
@@ -266,30 +259,49 @@ export function formatRow(
     return t`${cursorSpan}${fg(markerColor)(marker)}${nameSpan}${styleMuted(langCol, theme)}${fg(theme.yellow)(starsCol)}${dim(styleMuted(descCol + trailingPad, theme))}`;
 }
 
+function formatEmptyListMessage(state: UIState): string {
+    if (state.sync && state.repos.length === 0) {
+        return "Fetching starred repositories…";
+    }
+    if (state.localOnly && state.query.length > 0) {
+        return `No local repositories match "${state.query}" (press l for all)`;
+    }
+    if (state.localOnly) {
+        return "No local repositories cloned yet (press l for all)";
+    }
+    if (state.query.length > 0) {
+        return `No starred repositories match "${state.query}"`;
+    }
+    return "No starred repositories found.";
+}
+
 export function formatStaticView(
     state: UIState,
     theme: ThemePalette,
-): Array<string | StyledText> | null {
+): Array<StyledText | null> | null {
     if (state.mode.kind === "auth") {
-        const ghLabel = state.mode.checkingGh
-            ? styleMuted("checking gh…", theme)
-            : state.mode.ghToken
-              ? fg(theme.green)("gh detected")
-              : styleMuted("gh not found", theme);
+        let ghLabel;
+        if (state.mode.gh.status === "checking") {
+            ghLabel = styleMuted("checking gh…", theme);
+        } else if (state.mode.gh.token) {
+            ghLabel = fg(theme.green)("gh detected");
+        } else {
+            ghLabel = styleMuted("gh not found", theme);
+        }
         const deviceLabel = state.mode.hasClientId
             ? fg(theme.green)("client_id configured")
             : fg(theme.yellow)("set AMULETS_GITHUB_CLIENT_ID");
         return [
-            "",
+            null,
             t`  ${bold(fg(theme.accent)("GitHub Authentication"))}`,
-            "",
+            null,
             t`  ${fg(theme.text)("Current:")} ${state.session ? fg(theme.green)(`@${state.session.login} (${state.session.source})`) : fg(theme.yellow)("not signed in")}`,
-            "",
+            null,
             t`  ${bold(fg(theme.text)("[1 / g]"))} ${fg(theme.text)("Use GitHub CLI token (")}${ghLabel}${fg(theme.text)(")")}`,
             t`  ${bold(fg(theme.text)("[2 / d]"))} ${fg(theme.text)("OAuth Device Flow (")}${deviceLabel}${fg(theme.text)(")")}`,
             t`  ${bold(fg(theme.text)("[3 / t]"))} ${fg(theme.text)("Enter Personal Access Token (saved in OS Keychain)")}`,
             t`  ${bold(fg(theme.text)("[4 / x]"))} ${fg(theme.text)("Sign out (remove stored Keychain token)")}`,
-            "",
+            null,
             t`  ${styleMuted("Esc to cancel", theme)}`,
         ];
     }
@@ -297,40 +309,165 @@ export function formatStaticView(
     if (state.mode.kind === "auth-device") {
         const uri = state.mode.device.verificationUri;
         return [
-            "",
+            null,
             t`  ${bold(fg(theme.accent)("GitHub Device Flow"))}`,
-            "",
+            null,
             t`  ${fg(theme.text)("1. Open:")}  ${link(uri)(bold(fg(theme.text)(uri)))}`,
             t`  ${fg(theme.text)("2. Code:")}  ${bold(fg(theme.green)(sanitizeRemoteText(state.mode.device.userCode)))}`,
-            "",
+            null,
             t`  ${styleMuted("Waiting for browser authorization… (Esc to cancel)", theme)}`,
         ];
     }
 
     if (!state.session && state.repos.length === 0) {
         return [
-            "",
+            null,
             t`  ${bold(fg(theme.yellow)("Not signed in to GitHub."))}`,
-            "",
+            null,
             t`  ${fg(theme.text)("Press")} ${bold(fg(theme.accent)("a"))} ${fg(theme.text)("to authenticate via gh CLI, Device Flow, or PAT.")}`,
         ];
     }
 
     if (state.filteredIndices.length === 0) {
-        const message =
-            state.sync && state.repos.length === 0
-                ? "Fetching starred repositories…"
-                : state.localOnly && state.query.length > 0
-                  ? `No local repositories match "${state.query}" (press l for all)`
-                  : state.localOnly
-                    ? "No local repositories cloned yet (press l for all)"
-                    : state.query.length > 0
-                      ? `No starred repositories match "${state.query}"`
-                      : "No starred repositories found.";
-        return ["", t`  ${styleMuted(message, theme)}`];
+        return [null, t`  ${styleMuted(formatEmptyListMessage(state), theme)}`];
     }
 
     return null;
+}
+
+function fitRepoBadges(
+    repo: StarredRepo,
+    budget: number,
+): { text: string; width: number } {
+    let text = "";
+    let used = 0;
+    const sizeLabel = formatDiskUsage(repo.diskUsageKb);
+    if (sizeLabel.length > 0) {
+        const tag = ` · ${sizeLabel}`;
+        if (used + tag.length <= budget) {
+            text += tag;
+            used += tag.length;
+        }
+    }
+    if (repo.isArchived) {
+        const tag = " [archived]";
+        if (used + tag.length <= budget) {
+            text += tag;
+            used += tag.length;
+        }
+    }
+    if (repo.isPrivate) {
+        const tag = " [private]";
+        if (used + tag.length <= budget) {
+            text += tag;
+            used += tag.length;
+        }
+    }
+    return { text, width: used };
+}
+
+function formatQueryPrefix(
+    state: UIState,
+    safeWidth: number,
+    theme: ThemePalette,
+): { prefix: StyledText | ""; width: number } {
+    let rawPrefix = "";
+    if (state.localOnly && state.query.length > 0) {
+        rawPrefix = ` [local] /${state.query}`;
+    } else if (state.localOnly) {
+        rawPrefix = " [local]";
+    } else if (state.query.length > 0) {
+        rawPrefix = ` /${state.query}`;
+    }
+    if (rawPrefix.length === 0) {
+        return { prefix: "", width: 0 };
+    }
+    const maxPrefixWidth = Math.max(
+        MIN_PROMPT_PREFIX_WIDTH,
+        Math.floor(safeWidth * 0.35),
+    );
+    const measured = measureAndTruncate(rawPrefix, maxPrefixWidth - 1);
+    const color = state.localOnly ? theme.green : theme.accent;
+    return {
+        prefix: t`${fg(color)(`${measured.text} `)}`,
+        width: measured.width + 1,
+    };
+}
+
+function styleStatusBanner(
+    text: string,
+    tone: StatusTone,
+    theme: ThemePalette,
+): StyledText {
+    if (tone === "ok") return t`${fg(theme.green)(text)}`;
+    if (tone === "warn") return t`${fg(theme.yellow)(text)}`;
+    if (tone === "error") return t`${fg(theme.red)(text)}`;
+    return t`${styleMuted(text, theme)}`;
+}
+
+function formatSelectedRepoStatus(
+    state: UIState,
+    selected: StarredRepo,
+    remaining: number,
+    editorLabel: string,
+    theme: ThemePalette,
+): StyledText {
+    const githubLabel = "[o] github";
+    const githubAction = isValidGitHubRepo(selected.owner, selected.name)
+        ? link(getGitHubRepoUrl(selected))(fg(theme.accent)(githubLabel))
+        : fg(theme.accent)(githubLabel);
+    const githubHintWidth = githubLabel.length + 2;
+
+    const localPath = state.localRepos.get(selected.fullName);
+    if (localPath) {
+        const rawPath = ` ● ${shortenPath(localPath)}`;
+        const editorAction = `  [e] ${editorLabel}`;
+        const deleteAction = "  [↵] delete";
+        const editorWidth = Bun.stringWidth(editorAction) | 0;
+        const noGithubWidth = editorWidth + deleteAction.length;
+        const fullWidth = noGithubWidth + githubHintWidth;
+
+        if (remaining >= fullWidth + MIN_PROMPT_PREFIX_WIDTH) {
+            const available = remaining - fullWidth;
+            const badges = fitRepoBadges(
+                selected,
+                Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
+            );
+            const pathLabel = truncate(rawPath, available - badges.width);
+            return t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}${bold(fg(theme.accent)(editorAction))}  ${githubAction}${styleMuted(deleteAction, theme)}`;
+        }
+        if (remaining >= noGithubWidth + 8) {
+            const available = remaining - noGithubWidth;
+            const badges = fitRepoBadges(
+                selected,
+                Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
+            );
+            const pathLabel = truncate(rawPath, available - badges.width);
+            return t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}${bold(fg(theme.accent)(editorAction))}${styleMuted(deleteAction, theme)}`;
+        }
+        if (remaining >= editorWidth + 6) {
+            const pathLabel = truncate(rawPath, remaining - editorWidth);
+            return t`${fg(theme.green)(pathLabel)}${bold(fg(theme.accent)(editorAction))}`;
+        }
+        return t`${fg(theme.green)(truncate(rawPath, remaining))}`;
+    }
+
+    const target = tryGetRepoPath(state.config.cloneDir, selected);
+    if (!target) {
+        return t`${fg(theme.red)(truncate(` invalid repository path: ${selected.fullName}`, remaining))}`;
+    }
+
+    const rawCloneHint = ` [↵] clone → ${shortenPath(target)}`;
+    if (remaining >= githubHintWidth + 8) {
+        const available = remaining - githubHintWidth;
+        const badges = fitRepoBadges(
+            selected,
+            Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH),
+        );
+        const cloneHint = truncate(rawCloneHint, available - badges.width);
+        return t`${styleMuted(cloneHint + badges.text, theme)}  ${githubAction}`;
+    }
+    return t`${styleMuted(truncate(rawCloneHint, remaining), theme)}`;
 }
 
 export function formatPromptBar(
@@ -365,12 +502,12 @@ export function formatPromptBar(
         const shortHint = " ↵ save · esc";
         const remaining = Math.max(0, safeWidth - patPrefix.length);
         const tokenLen = state.mode.token.length;
-        const hint =
-            remaining > fullHint.length
-                ? fullHint
-                : remaining > shortHint.length
-                  ? shortHint
-                  : "";
+        let hint = "";
+        if (remaining > fullHint.length) {
+            hint = fullHint;
+        } else if (remaining > shortHint.length) {
+            hint = shortHint;
+        }
         const bullets = "•".repeat(
             Math.min(tokenLen, Math.max(0, remaining - hint.length)),
         );
@@ -409,28 +546,11 @@ export function formatPromptBar(
         return { showInput: false, prefix: "", status: "", placeholder: "" };
     }
 
-    let queryPrefix = "";
-    let queryPrefixWidth = 0;
-    const rawPrefix =
-        state.localOnly && state.query.length > 0
-            ? ` [local] /${state.query}`
-            : state.localOnly
-              ? " [local]"
-              : state.query.length > 0
-                ? ` /${state.query}`
-                : "";
-    if (rawPrefix.length > 0) {
-        const maxPrefixWidth = Math.max(
-            MIN_PROMPT_PREFIX_WIDTH,
-            Math.floor(safeWidth * 0.35),
-        );
-        const measured = measureAndTruncate(rawPrefix, maxPrefixWidth - 1);
-        queryPrefix = `${measured.text} `;
-        queryPrefixWidth = measured.width + 1;
-    }
-    const prefix = queryPrefix
-        ? t`${fg(state.localOnly ? theme.green : theme.accent)(queryPrefix)}`
-        : "";
+    const { prefix, width: queryPrefixWidth } = formatQueryPrefix(
+        state,
+        safeWidth,
+        theme,
+    );
     const remaining = Math.max(0, safeWidth - queryPrefixWidth);
 
     if (state.status) {
@@ -438,18 +558,10 @@ export function formatPromptBar(
             ` ${sanitizeRemoteText(state.status.text)}`,
             remaining,
         );
-        const styled =
-            state.status.tone === "ok"
-                ? fg(theme.green)(text)
-                : state.status.tone === "warn"
-                  ? fg(theme.yellow)(text)
-                  : state.status.tone === "error"
-                    ? fg(theme.red)(text)
-                    : styleMuted(text, theme);
         return {
             showInput: false,
             prefix,
-            status: t`${styled}`,
+            status: styleStatusBanner(text, state.status.tone, theme),
             placeholder: "",
         };
     }
@@ -469,102 +581,16 @@ export function formatPromptBar(
         };
     }
 
-    const fitBadges = (budget: number): { text: string; width: number } => {
-        let text = "";
-        let used = 0;
-        const sizeLabel = formatDiskUsage(selected.diskUsageKb);
-        if (sizeLabel.length > 0) {
-            const tag = ` · ${sizeLabel}`;
-            if (used + tag.length <= budget) {
-                text += tag;
-                used += tag.length;
-            }
-        }
-        if (selected.isArchived) {
-            const tag = " [archived]";
-            if (used + tag.length <= budget) {
-                text += tag;
-                used += tag.length;
-            }
-        }
-        if (selected.isPrivate) {
-            const tag = " [private]";
-            if (used + tag.length <= budget) {
-                text += tag;
-                used += tag.length;
-            }
-        }
-        return { text, width: used };
-    };
-
-    const githubLabel = "[o] github";
-    const githubUrl = tryGetGitHubRepoUrl(selected);
-    const githubAction = githubUrl
-        ? link(githubUrl)(fg(theme.accent)(githubLabel))
-        : fg(theme.accent)(githubLabel);
-    const githubHintWidth = githubLabel.length + 2;
-
-    const localPath = state.localRepos.get(selected.fullName);
-    if (localPath) {
-        const rawPath = ` ● ${shortenPath(localPath)}`;
-        const editorAction = `  [e] ${editorLabel}`;
-        const deleteAction = "  [↵] delete";
-        const editorWidth = Bun.stringWidth(editorAction) | 0;
-        const noGithubWidth = editorWidth + deleteAction.length;
-        const fullWidth = noGithubWidth + githubHintWidth;
-
-        const showGithub = remaining >= fullWidth + MIN_PROMPT_PREFIX_WIDTH;
-        const showDelete = showGithub || remaining >= noGithubWidth + 8;
-        const showEditor = showDelete || remaining >= editorWidth + 6;
-        const actionsWidth = showGithub
-            ? fullWidth
-            : showDelete
-              ? noGithubWidth
-              : showEditor
-                ? editorWidth
-                : 0;
-        const available = remaining - actionsWidth;
-        const badges = showDelete
-            ? fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH))
-            : { text: "", width: 0 };
-        const pathLabel = truncate(rawPath, available - badges.width);
-        const editorSpan = showEditor
-            ? bold(fg(theme.accent)(editorAction))
-            : "";
-        const githubSep = showGithub ? "  " : "";
-        const githubSpan = showGithub ? githubAction : "";
-        const deleteSpan = showDelete ? styleMuted(deleteAction, theme) : "";
-        return {
-            showInput: false,
-            prefix,
-            status: t`${fg(theme.green)(pathLabel)}${styleMuted(badges.text, theme)}${editorSpan}${githubSep}${githubSpan}${deleteSpan}`,
-            placeholder: "",
-        };
-    }
-
-    const target = tryGetRepoPath(state.config.cloneDir, selected);
-    if (!target) {
-        return {
-            showInput: false,
-            prefix,
-            status: t`${fg(theme.red)(truncate(` invalid repository path: ${selected.fullName}`, remaining))}`,
-            placeholder: "",
-        };
-    }
-
-    const rawCloneHint = ` [↵] clone → ${shortenPath(target)}`;
-    const showGithub = remaining >= githubHintWidth + 8;
-    const available = showGithub ? remaining - githubHintWidth : remaining;
-    const badges = showGithub
-        ? fitBadges(Math.max(0, available - MIN_PROMPT_PREFIX_WIDTH))
-        : { text: "", width: 0 };
-    const cloneHint = truncate(rawCloneHint, available - badges.width);
-    const githubSep = showGithub ? "  " : "";
-    const githubSpan = showGithub ? githubAction : "";
     return {
         showInput: false,
         prefix,
-        status: t`${styleMuted(cloneHint + badges.text, theme)}${githubSep}${githubSpan}`,
+        status: formatSelectedRepoStatus(
+            state,
+            selected,
+            remaining,
+            editorLabel,
+            theme,
+        ),
         placeholder: "",
     };
 }

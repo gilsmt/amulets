@@ -121,10 +121,6 @@ export function createUIActions(ctx: ActionsContext) {
     const { state, deps } = ctx;
     const statusTimeoutMs = ctx.statusTimeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS;
     let authAbort: AbortController | null = null;
-    let pendingAuthGhCheck: {
-        mode: UIMode;
-        promise: Promise<string | null>;
-    } | null = null;
     let sessionAbort = new AbortController();
     const gitOps = new Map<string, AbortController>();
     let statusEpoch = 0;
@@ -871,42 +867,33 @@ export function createUIActions(ctx: ActionsContext) {
         clearStatus();
         const hasClientId =
             deps.resolveClientId(state.config.clientId) !== null;
+        const ghPromise = deps.readGhToken();
         const authMode: UIMode = {
             kind: "auth",
-            ghToken: null,
             hasClientId,
-            checkingGh: true,
+            gh: { status: "checking", promise: ghPromise },
         };
-        const ghPromise = deps.readGhToken();
-        pendingAuthGhCheck = { mode: authMode, promise: ghPromise };
         ctx.setMode(authMode);
-        const ghToken = await ghPromise;
-        if (pendingAuthGhCheck?.mode === authMode) {
-            pendingAuthGhCheck = null;
-        }
+        const token = await ghPromise;
         if (state.destroyed || state.mode !== authMode) return;
         ctx.setMode({
             kind: "auth",
-            ghToken,
             hasClientId,
-            checkingGh: false,
+            gh: { status: "ready", token },
         });
     }
 
     async function loginWithGh(): Promise<void> {
-        const inFlightGh =
-            pendingAuthGhCheck?.mode === state.mode
-                ? pendingAuthGhCheck.promise
-                : null;
-        const cachedToken =
-            state.mode.kind === "auth" && !state.mode.checkingGh
-                ? state.mode.ghToken
-                : undefined;
+        const gh = state.mode.kind === "auth" ? state.mode.gh : null;
         const controller = beginAuthAttempt();
-        const token =
-            cachedToken !== undefined
-                ? cachedToken
-                : await (inFlightGh ?? deps.readGhToken());
+        let token: string | null;
+        if (gh?.status === "ready") {
+            token = gh.token;
+        } else if (gh?.status === "checking") {
+            token = await gh.promise;
+        } else {
+            token = await deps.readGhToken();
+        }
         if (isAuthStale(controller)) return;
 
         if (!token) {
@@ -1142,7 +1129,6 @@ export function createUIActions(ctx: ActionsContext) {
 
     function abortAll(): void {
         cancelStatusTimer();
-        pendingAuthGhCheck = null;
         sessionAbort.abort();
         gitOps.clear();
         cancelSync();

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { version as VERSION } from "../package.json" with { type: "json" };
 import { getCacheDir, writeFileAtomic } from "./fs.ts";
 
 export interface StarredRepo {
@@ -42,7 +43,7 @@ export class GitHubApiError extends Error {
 export const STAR_CACHE_TTL_MS = 60 * 60 * 1000;
 export const GITHUB_API = "https://api.github.com";
 
-const GITHUB_USER_AGENT = "amulets";
+const GITHUB_USER_AGENT = `amulets/${VERSION}`;
 const REQUEST_TIMEOUT_MS = 20_000;
 const STARS_PAGE_SIZE = 100;
 const GITHUB_GRAPHQL = `${GITHUB_API}/graphql`;
@@ -91,6 +92,25 @@ query($cursor: String) {
 }
 `;
 
+interface GraphQLStarEdge {
+    starredAt: string;
+    node: {
+        name: string;
+        nameWithOwner: string;
+        description: string | null;
+        stargazerCount: number;
+        diskUsage?: number | null;
+        isPrivate: boolean;
+        isFork: boolean;
+        isArchived: boolean;
+        pushedAt: string | null;
+        url: string;
+        sshUrl: string;
+        owner: { login: string };
+        primaryLanguage: { name: string } | null;
+    } | null;
+}
+
 interface GraphQLStarResponse {
     data?: {
         viewer?: {
@@ -100,24 +120,7 @@ interface GraphQLStarResponse {
                     hasNextPage: boolean;
                     endCursor: string | null;
                 };
-                edges: Array<{
-                    starredAt: string;
-                    node: {
-                        name: string;
-                        nameWithOwner: string;
-                        description: string | null;
-                        stargazerCount: number;
-                        diskUsage?: number | null;
-                        isPrivate: boolean;
-                        isFork: boolean;
-                        isArchived: boolean;
-                        pushedAt: string | null;
-                        url: string;
-                        sshUrl: string;
-                        owner: { login: string };
-                        primaryLanguage: { name: string } | null;
-                    } | null;
-                } | null>;
+                edges: Array<GraphQLStarEdge | null>;
             };
         };
     };
@@ -412,6 +415,51 @@ export function saveStarCache(
     writeFileAtomic(getStarCachePath(login), serialized);
 }
 
+function parseGraphQLEdge(edge: GraphQLStarEdge | null): StarredRepo | null {
+    if (!edge?.node) return null;
+    const { starredAt, node } = edge;
+    const owner = String(node.owner.login);
+    const name = String(node.name);
+    if (!isValidGitHubRepo(owner, name)) return null;
+
+    const expectedSlug = `${owner}/${name}`.toLowerCase();
+    if (node.nameWithOwner.toLowerCase() !== expectedSlug) return null;
+
+    const cloneUrl = `${node.url}.git`;
+    if (
+        !isSafeGitUrl(cloneUrl) ||
+        parseGitHubRepoSlug(cloneUrl) !== expectedSlug ||
+        !isSafeGitUrl(node.sshUrl) ||
+        parseGitHubRepoSlug(node.sshUrl) !== expectedSlug
+    ) {
+        return null;
+    }
+
+    return {
+        fullName: String(node.nameWithOwner),
+        owner,
+        name,
+        description: node.description ? String(node.description) : "",
+        language: node.primaryLanguage?.name
+            ? String(node.primaryLanguage.name)
+            : "",
+        stars: Number(node.stargazerCount),
+        diskUsageKb:
+            typeof node.diskUsage === "number" &&
+            Number.isFinite(node.diskUsage) &&
+            node.diskUsage >= 0
+                ? Number(node.diskUsage)
+                : null,
+        isPrivate: Boolean(node.isPrivate),
+        isFork: Boolean(node.isFork),
+        isArchived: Boolean(node.isArchived),
+        pushedAt: node.pushedAt ? String(node.pushedAt) : "",
+        starredAt: String(starredAt),
+        cloneUrl,
+        sshUrl: String(node.sshUrl),
+    };
+}
+
 export async function fetchStarredRepos(
     options: FetchStarredReposOptions,
 ): Promise<{ repos: StarredRepo[]; totalCount: number }> {
@@ -456,47 +504,12 @@ export async function fetchStarredRepos(
         totalCount = starredRepositories.totalCount;
         const pageRepos: StarredRepo[] = [];
         for (const edge of starredRepositories.edges) {
-            if (!edge?.node) continue;
-            const { starredAt, node } = edge;
-            const owner = String(node.owner.login);
-            const name = String(node.name);
-            if (!isValidGitHubRepo(owner, name)) continue;
-            const expectedSlug = `${owner}/${name}`.toLowerCase();
-            if (node.nameWithOwner.toLowerCase() !== expectedSlug) continue;
-            if (seenRepos.has(expectedSlug)) continue;
-            const cloneUrl = `${node.url}.git`;
-            if (
-                !isSafeGitUrl(cloneUrl) ||
-                parseGitHubRepoSlug(cloneUrl) !== expectedSlug ||
-                !isSafeGitUrl(node.sshUrl) ||
-                parseGitHubRepoSlug(node.sshUrl) !== expectedSlug
-            ) {
-                continue;
-            }
-            seenRepos.add(expectedSlug);
-            pageRepos.push({
-                fullName: String(node.nameWithOwner),
-                owner,
-                name,
-                description: node.description ? String(node.description) : "",
-                language: node.primaryLanguage?.name
-                    ? String(node.primaryLanguage.name)
-                    : "",
-                stars: Number(node.stargazerCount),
-                diskUsageKb:
-                    typeof node.diskUsage === "number" &&
-                    Number.isFinite(node.diskUsage) &&
-                    node.diskUsage >= 0
-                        ? Number(node.diskUsage)
-                        : null,
-                isPrivate: Boolean(node.isPrivate),
-                isFork: Boolean(node.isFork),
-                isArchived: Boolean(node.isArchived),
-                pushedAt: node.pushedAt ? String(node.pushedAt) : "",
-                starredAt: String(starredAt),
-                cloneUrl,
-                sshUrl: String(node.sshUrl),
-            });
+            const repo = parseGraphQLEdge(edge);
+            if (!repo) continue;
+            const slug = repo.fullName.toLowerCase();
+            if (seenRepos.has(slug)) continue;
+            seenRepos.add(slug);
+            pageRepos.push(repo);
         }
 
         for (const repo of pageRepos) {

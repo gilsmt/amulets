@@ -281,12 +281,12 @@ async function readSecretLine(promptLabel: string): Promise<string> {
     if (!process.stdin.isTTY) {
         return (prompt(promptLabel) ?? "").trim();
     }
-    process.stdout.write(`${promptLabel} `);
     return new Promise((resolve, reject) => {
         const stdin = process.stdin;
         const prevRaw = stdin.isRaw;
         stdin.setRawMode(true);
         stdin.resume();
+        process.stdout.write(`${promptLabel} `);
         let value = "";
 
         const cleanup = () => {
@@ -411,11 +411,12 @@ async function resolveStarredRepo(
 ): Promise<StarredRepo> {
     const target = slug.toLowerCase();
     const cached = refresh ? null : deps.loadStarCache(session.login);
-    const fromCache =
-        cached && isStarCacheFresh(cached)
-            ? cached.repos.find((r) => r.fullName.toLowerCase() === target)
-            : undefined;
-    if (fromCache) return fromCache;
+    if (cached && isStarCacheFresh(cached)) {
+        const fromCache = cached.repos.find(
+            (r) => r.fullName.toLowerCase() === target,
+        );
+        if (fromCache) return fromCache;
+    }
 
     const repos = await fetchAndCacheStarredRepos(deps, session);
     const found = repos.find((r) => r.fullName.toLowerCase() === target);
@@ -425,6 +426,46 @@ async function resolveStarredRepo(
         );
     }
     return found;
+}
+
+async function cloneWithSignalHandling(
+    deps: CliDeps,
+    repo: StarredRepo,
+    config: Config,
+    token: string,
+): Promise<
+    { ok: true; path: string } | { ok: false; exitCode: 129 | 130 | 143 }
+> {
+    const controller = new AbortController();
+    let cancelledSignal: NodeJS.Signals | null = null;
+    const onSignal = (sig: NodeJS.Signals) => {
+        if (cancelledSignal) return;
+        cancelledSignal = sig;
+        controller.abort();
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    process.on("SIGHUP", onSignal);
+
+    try {
+        const path = await deps.cloneRepo(
+            repo,
+            config,
+            undefined,
+            token,
+            controller.signal,
+        );
+        return { ok: true, path };
+    } catch (err) {
+        if (!cancelledSignal) throw err;
+        if (cancelledSignal === "SIGINT") return { ok: false, exitCode: 130 };
+        if (cancelledSignal === "SIGHUP") return { ok: false, exitCode: 129 };
+        return { ok: false, exitCode: 143 };
+    } finally {
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
+        process.off("SIGHUP", onSignal);
+    }
 }
 
 async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
@@ -524,40 +565,15 @@ async function runCloneCommand(argv: string[], deps: CliDeps): Promise<number> {
         slug.name,
         values.refresh,
     );
-    const controller = new AbortController();
-    let cancelledSignal: NodeJS.Signals | null = null;
-    const onSignal = (sig: NodeJS.Signals) => {
-        if (cancelledSignal) return;
-        cancelledSignal = sig;
-        controller.abort();
-    };
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-    process.on("SIGHUP", onSignal);
+    const outcome = await cloneWithSignalHandling(
+        deps,
+        repo,
+        config,
+        session.token,
+    );
+    if (!outcome.ok) return outcome.exitCode;
 
-    let clonedPath: string;
-    try {
-        clonedPath = await deps.cloneRepo(
-            repo,
-            config,
-            undefined,
-            session.token,
-            controller.signal,
-        );
-    } catch (err) {
-        if (cancelledSignal) {
-            return cancelledSignal === "SIGINT"
-                ? 130
-                : cancelledSignal === "SIGHUP"
-                  ? 129
-                  : 143;
-        }
-        throw err;
-    } finally {
-        process.off("SIGINT", onSignal);
-        process.off("SIGTERM", onSignal);
-        process.off("SIGHUP", onSignal);
-    }
+    const clonedPath = outcome.path;
     trySaveHistoryEntry(deps, repo.fullName, "cloned", clonedPath);
 
     if (values.json) {
@@ -817,6 +833,76 @@ export function createCliDeps(
     return new DefaultCliDeps(launchUI);
 }
 
+async function runStarOutput(
+    deps: CliDeps,
+    session: AuthSession,
+    config: Config,
+    opts: {
+        refresh: boolean;
+        json: boolean;
+        local: boolean;
+        filter?: string;
+        sort?: SortMode;
+    },
+): Promise<void> {
+    const cached = opts.refresh ? null : deps.loadStarCache(session.login);
+    const repos =
+        cached && isStarCacheFresh(cached)
+            ? cached.repos
+            : await fetchAndCacheStarredRepos(deps, session);
+
+    const localMap =
+        opts.json || opts.local
+            ? deps.findLocalRepos(config.cloneDir, repos)
+            : new Map<string, string>();
+    let filtered: StarredRepo[];
+    if (
+        opts.filter !== undefined ||
+        (opts.sort !== undefined && opts.sort !== "starred")
+    ) {
+        filtered = [];
+        for (const idx of filterRepos(
+            repos,
+            opts.filter ?? "",
+            opts.sort ?? "starred",
+        )) {
+            const repo = repos[idx];
+            if (repo) filtered.push(repo);
+        }
+    } else {
+        filtered = repos;
+    }
+    const output = opts.local
+        ? filtered.filter((repo) => localMap.has(repo.fullName))
+        : filtered;
+
+    if (opts.json) {
+        const enriched = [];
+        for (const repo of output) {
+            enriched.push({
+                fullName: repo.fullName,
+                owner: repo.owner,
+                name: repo.name,
+                description: repo.description,
+                language: repo.language,
+                stars: repo.stars,
+                diskUsageKb: repo.diskUsageKb,
+                isPrivate: repo.isPrivate,
+                isFork: repo.isFork,
+                isArchived: repo.isArchived,
+                pushedAt: repo.pushedAt,
+                starredAt: repo.starredAt,
+                cloneUrl: repo.cloneUrl,
+                sshUrl: repo.sshUrl,
+                localPath: localMap.get(repo.fullName) ?? null,
+            });
+        }
+        writeJson(deps, enriched);
+    } else if (output.length > 0) {
+        deps.writeStdout(`${output.map((r) => r.fullName).join("\n")}\n`);
+    }
+}
+
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     const first = argv[0];
     if (first === "clone") return runCloneCommand(argv.slice(1), deps);
@@ -912,33 +998,27 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     const isDumbTerm = deps.term?.trim().toLowerCase() === "dumb";
     const isInteractive = deps.isStdinTTY && deps.isStdoutTTY && !isDumbTerm;
 
-    if (
-        !wantsStarOutput &&
-        !isInteractive &&
-        (values.refresh ||
-            values.filter !== undefined ||
-            values.local ||
-            sort !== undefined)
-    ) {
-        const flag = values.refresh
-            ? "--refresh"
-            : values.filter !== undefined
-              ? "--filter"
-              : sort !== undefined
-                ? "--sort"
-                : "--local";
-        const exampleFlag =
-            values.filter !== undefined
-                ? `--filter "${values.filter}"`
-                : sort !== undefined
-                  ? `--sort ${sort}`
-                  : flag;
-        throw new Error(
-            `${flag} requires --print, --json, or an interactive TTY.\n  Example: amulets --print ${exampleFlag}`,
-        );
-    }
-
     if (!wantsStarOutput && !isInteractive) {
+        let interactiveFlag: string | null = null;
+        let exampleFlag = "";
+        if (values.refresh) {
+            interactiveFlag = "--refresh";
+            exampleFlag = "--refresh";
+        } else if (values.filter !== undefined) {
+            interactiveFlag = "--filter";
+            exampleFlag = `--filter "${values.filter}"`;
+        } else if (sort !== undefined) {
+            interactiveFlag = "--sort";
+            exampleFlag = `--sort ${sort}`;
+        } else if (values.local) {
+            interactiveFlag = "--local";
+            exampleFlag = "--local";
+        }
+        if (interactiveFlag) {
+            throw new Error(
+                `${interactiveFlag} requires --print, --json, or an interactive TTY.\n  Example: amulets --print ${exampleFlag}`,
+            );
+        }
         if (dir !== undefined) {
             const config = deps.loadConfig();
             config.cloneDir = dir;
@@ -967,65 +1047,13 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     }
 
     if (wantsStarOutput) {
-        const authSession = session!;
-        const cached = values.refresh
-            ? null
-            : deps.loadStarCache(authSession.login);
-        const repos =
-            cached && isStarCacheFresh(cached)
-                ? cached.repos
-                : await fetchAndCacheStarredRepos(deps, authSession);
-
-        const localMap =
-            values.json || values.local
-                ? deps.findLocalRepos(config.cloneDir, repos)
-                : new Map<string, string>();
-        let filtered: StarredRepo[];
-        if (
-            values.filter !== undefined ||
-            (sort !== undefined && sort !== "starred")
-        ) {
-            filtered = [];
-            for (const idx of filterRepos(
-                repos,
-                values.filter ?? "",
-                sort ?? "starred",
-            )) {
-                const repo = repos[idx];
-                if (repo) filtered.push(repo);
-            }
-        } else {
-            filtered = repos;
-        }
-        const output = values.local
-            ? filtered.filter((repo) => localMap.has(repo.fullName))
-            : filtered;
-
-        if (values.json) {
-            const enriched = [];
-            for (const repo of output) {
-                enriched.push({
-                    fullName: repo.fullName,
-                    owner: repo.owner,
-                    name: repo.name,
-                    description: repo.description,
-                    language: repo.language,
-                    stars: repo.stars,
-                    diskUsageKb: repo.diskUsageKb,
-                    isPrivate: repo.isPrivate,
-                    isFork: repo.isFork,
-                    isArchived: repo.isArchived,
-                    pushedAt: repo.pushedAt,
-                    starredAt: repo.starredAt,
-                    cloneUrl: repo.cloneUrl,
-                    sshUrl: repo.sshUrl,
-                    localPath: localMap.get(repo.fullName) ?? null,
-                });
-            }
-            writeJson(deps, enriched);
-        } else if (output.length > 0) {
-            deps.writeStdout(`${output.map((r) => r.fullName).join("\n")}\n`);
-        }
+        await runStarOutput(deps, session!, config, {
+            refresh: values.refresh,
+            json: values.json,
+            local: values.local,
+            filter: values.filter,
+            sort,
+        });
         return 0;
     }
 

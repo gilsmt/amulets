@@ -10,17 +10,16 @@ interface StatusBanner {
     readonly tone: StatusTone;
 }
 
+type GhAuthState =
+    | { readonly status: "checking"; readonly promise: Promise<string | null> }
+    | { readonly status: "ready"; readonly token: string | null };
+
 export type UIMode =
     | { kind: "browse" }
     | { kind: "filter" }
     | { kind: "confirm-delete"; repo: StarredRepo; targetPath: string }
     | { kind: "config-dir" }
-    | {
-          kind: "auth";
-          ghToken: string | null;
-          hasClientId: boolean;
-          checkingGh: boolean;
-      }
+    | { kind: "auth"; hasClientId: boolean; gh: GhAuthState }
     | { kind: "auth-pat"; token: string }
     | { kind: "auth-device"; device: DeviceCode };
 

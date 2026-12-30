@@ -330,7 +330,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
         if (rawStatic) {
             const staticLines =
                 rawStatic.length > listHeight
-                    ? rawStatic.filter((line) => line !== "")
+                    ? rawStatic.filter((line) => line !== null)
                     : rawStatic;
             for (let i = 0; i < listHeight; i++) {
                 const row = rowPool[i];

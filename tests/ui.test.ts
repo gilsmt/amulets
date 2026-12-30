@@ -175,9 +175,8 @@ describe("UI formatting", () => {
 
         state.mode = {
             kind: "auth",
-            ghToken: null,
             hasClientId: true,
-            checkingGh: false,
+            gh: { status: "ready", token: null },
         };
         expect(formatPromptBar(state, 96, "code", theme)).toEqual({
             showInput: false,
@@ -249,7 +248,7 @@ describe("UI formatting", () => {
         };
         const lines = formatStaticView(state, theme) ?? [];
         const uriChunk = lines
-            .flatMap((line) => (typeof line === "string" ? [] : line.chunks))
+            .flatMap((line) => (line === null ? [] : line.chunks))
             .find((c) => c.text === "https://github.com/login/device");
         expect(uriChunk?.link?.url).toBe("https://github.com/login/device");
     });
