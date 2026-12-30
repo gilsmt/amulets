@@ -840,9 +840,12 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     renderer.keyInput.on("keypress", onKeyPress);
     renderer.keyInput.on("paste", onPaste);
     renderer.on("resize", render);
+    const noColor = isNoColorEnabled();
     renderer.on(CliRenderEvents.BLUR, onBlur);
     renderer.on(CliRenderEvents.FOCUS, onFocus);
-    renderer.on(CliRenderEvents.PALETTE, applyTheme);
+    if (!noColor) {
+        renderer.on(CliRenderEvents.PALETTE, applyTheme);
+    }
 
     const cleanup = () => {
         if (state.destroyed) return;
@@ -867,7 +870,7 @@ export function mountUI(renderer: CliRenderer, options: UIOptions) {
     renderer.once("destroy", cleanup);
 
     render();
-    if (!isNoColorEnabled()) {
+    if (!noColor) {
         void renderer
             .getPalette({ size: 16, timeout: 400 })
             .then(applyTheme)

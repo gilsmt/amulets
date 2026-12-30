@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { RGBA } from "@opentui/core";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getGitHubRepoUrl } from "../src/github.ts";
@@ -177,11 +178,12 @@ describe("terminal-native theme palette", () => {
         expect(theme.yellow.slot).toBe(3);
         expect(theme.red.intent).toBe("indexed");
         expect(theme.red.slot).toBe(1);
-        expect(theme.chromeBg).toBe("transparent");
-        expect(theme.selectedBg).toBe("transparent");
+        expect(theme.chromeBg.a).toBe(0);
+        expect(theme.rowBg.a).toBe(0);
+        expect(theme.selectedBg.a).toBe(0);
     });
 
-    test("derives subtle surface tints from dark and light OSC terminal colors", () => {
+    test("derives subtle surface tints and guards contrast across OSC themes", () => {
         const dark = buildThemePalette(
             {
                 defaultForeground: "#e2e8f0",
@@ -191,8 +193,8 @@ describe("terminal-native theme palette", () => {
             {},
         );
         expect(dark.hasSurfaceTint).toBe(true);
-        expect(dark.chromeBg).not.toBe("transparent");
-        expect(dark.selectedBg).not.toBe("transparent");
+        expect(dark.chromeBg.a).toBe(1);
+        expect(dark.selectedBg.a).toBe(1);
 
         const light = buildThemePalette(
             {
@@ -204,7 +206,62 @@ describe("terminal-native theme palette", () => {
             {},
         );
         expect(light.hasSurfaceTint).toBe(true);
-        expect(light.selectedBg).not.toBe("transparent");
+        expect(light.selectedBg.toInts()).toEqual([0xdb, 0xea, 0xfe, 255]);
+
+        // Rejects OSC 17 selection highlights that wash out muted row text.
+        const mocha = buildThemePalette(
+            {
+                defaultForeground: "#cdd6f4",
+                defaultBackground: "#1e1e2e",
+                highlightBackground: "#585b70",
+                palette: [],
+            },
+            {},
+        );
+        expect(mocha.selectedBg.a).toBe(1);
+        expect(mocha.selectedBg.toInts()).not.toEqual([0x58, 0x5b, 0x70, 255]);
+
+        // Limits muted fade on lower-contrast light themes so secondary text stays legible.
+        const solarizedLight = buildThemePalette(
+            {
+                defaultForeground: "#657b83",
+                defaultBackground: "#fdf6e3",
+                palette: [],
+            },
+            {},
+        );
+        const [mutedR] = solarizedLight.muted.toInts();
+        expect(mutedR).toBeGreaterThan(0x65);
+        expect(mutedR).toBeLessThan(140);
+    });
+
+    test("falls back cleanly on degenerate fg/bg contrast and malformed hex snapshots", () => {
+        const degenerate = buildThemePalette(
+            {
+                defaultForeground: "#000000",
+                defaultBackground: "#000000",
+                palette: [],
+            },
+            {},
+        );
+        expect(degenerate.hasSurfaceTint).toBe(false);
+        expect(degenerate.chromeBg.a).toBe(0);
+        expect(degenerate.selectedBg.a).toBe(0);
+
+        const malformed = buildThemePalette(
+            {
+                defaultForeground: "rgb:ffff/ffff/ffff",
+                defaultBackground: "#101419",
+                palette: [null, "bad", "not-a-hex", null, null, null, "bad"],
+            },
+            {},
+        );
+        expect(malformed.hasSurfaceTint).toBe(false);
+        expect(malformed.text.toInts()).toEqual(
+            RGBA.defaultForeground().toInts(),
+        );
+        expect(malformed.red.toInts()).toEqual(RGBA.fromIndex(1).toInts());
+        expect(malformed.accent.toInts()).toEqual(RGBA.fromIndex(6).toInts());
     });
 
     test("disables ANSI and RGB colors when NO_COLOR is non-empty", () => {
@@ -222,9 +279,9 @@ describe("terminal-native theme palette", () => {
         expect(plain.green.intent).toBe("default");
         expect(plain.yellow.intent).toBe("default");
         expect(plain.red.intent).toBe("default");
-        expect(plain.chromeBg).toBe("transparent");
-        expect(plain.rowBg).toBe("transparent");
-        expect(plain.selectedBg).toBe("transparent");
+        expect(plain.chromeBg.a).toBe(0);
+        expect(plain.rowBg.a).toBe(0);
+        expect(plain.selectedBg.a).toBe(0);
 
         // Empty NO_COLOR leaves colors enabled per no-color.org.
         const empty = buildThemePalette(oscColors, { NO_COLOR: "" });
