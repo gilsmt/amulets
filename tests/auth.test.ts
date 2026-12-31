@@ -147,17 +147,24 @@ describe("resolveAuthSession", () => {
     });
 
     test("fetchStarredRepos surfaces rate-limit reset guidance on 403/429 without mislabeling normal 403", async () => {
+        let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+            cancel() {
+                cancelled = true;
+            },
+        });
         await expect(
             fetchStarredRepos({
                 token: "ghp_ok",
                 fetch: async () =>
-                    new Response("secondary rate limit", {
+                    new Response(body, {
                         status: 429,
                         statusText: "Too Many Requests",
                         headers: { "Retry-After": "45" },
                     }),
             }),
         ).rejects.toThrow("GitHub API rate limit exceeded (429, retry in 45s)");
+        expect(cancelled).toBe(true);
 
         const futureReset = String(Math.floor(Date.now() / 1000) + 185);
         await expect(

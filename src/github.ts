@@ -275,6 +275,7 @@ export async function fetchGitHubJson<T>(
         },
     });
     if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         const isRateLimited =
             res.status === 429 ||
             (res.status === 403 &&
