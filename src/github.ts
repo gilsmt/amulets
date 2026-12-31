@@ -224,6 +224,38 @@ export function isUnauthorizedError(err: unknown): boolean {
     return err instanceof Error && err.message.includes("(401)");
 }
 
+const DIGITS_ONLY_RE = /^\d+$/;
+
+function parseRetryAfterMs(headers: Headers, nowMs: number): number | null {
+    const retryAfter = headers.get("retry-after")?.trim();
+    if (retryAfter) {
+        if (DIGITS_ONLY_RE.test(retryAfter)) {
+            const seconds = Number(retryAfter);
+            if (Number.isFinite(seconds) && seconds > 0) {
+                return seconds * 1000;
+            }
+        }
+        const dateMs = Date.parse(retryAfter);
+        if (Number.isFinite(dateMs) && dateMs > nowMs) {
+            return dateMs - nowMs;
+        }
+    }
+    const resetRaw = headers.get("x-ratelimit-reset")?.trim();
+    if (resetRaw && DIGITS_ONLY_RE.test(resetRaw)) {
+        const resetMs = Number(resetRaw) * 1000;
+        if (Number.isFinite(resetMs) && resetMs > nowMs) {
+            return resetMs - nowMs;
+        }
+    }
+    return null;
+}
+
+function formatRetryWait(ms: number): string {
+    const totalSeconds = Math.max(1, Math.ceil(ms / 1000));
+    if (totalSeconds < 60) return `${totalSeconds}s`;
+    return `${Math.ceil(totalSeconds / 60)}m`;
+}
+
 export async function fetchGitHubJson<T>(
     url: string,
     init: RequestInit,
@@ -243,6 +275,22 @@ export async function fetchGitHubJson<T>(
         },
     });
     if (!res.ok) {
+        const isRateLimited =
+            res.status === 429 ||
+            (res.status === 403 &&
+                (res.headers.get("x-ratelimit-remaining")?.trim() === "0" ||
+                    res.headers.has("retry-after")));
+        if (isRateLimited) {
+            const retryMs = parseRetryAfterMs(res.headers, Date.now());
+            const detail =
+                retryMs !== null
+                    ? `${res.status}, retry in ${formatRetryWait(retryMs)}`
+                    : String(res.status);
+            throw new GitHubApiError(
+                res.status,
+                `GitHub API rate limit exceeded (${detail})`,
+            );
+        }
         const suffix = res.statusText ? `: ${res.statusText}` : "";
         throw new GitHubApiError(
             res.status,

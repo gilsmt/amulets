@@ -146,6 +146,50 @@ describe("resolveAuthSession", () => {
         expect(isUnauthorizedError("(401)")).toBe(false);
     });
 
+    test("fetchStarredRepos surfaces rate-limit reset guidance on 403/429 without mislabeling normal 403", async () => {
+        await expect(
+            fetchStarredRepos({
+                token: "ghp_ok",
+                fetch: async () =>
+                    new Response("secondary rate limit", {
+                        status: 429,
+                        statusText: "Too Many Requests",
+                        headers: { "Retry-After": "45" },
+                    }),
+            }),
+        ).rejects.toThrow("GitHub API rate limit exceeded (429, retry in 45s)");
+
+        const futureReset = String(Math.floor(Date.now() / 1000) + 185);
+        await expect(
+            fetchStarredRepos({
+                token: "ghp_ok",
+                fetch: async () =>
+                    new Response("API rate limit exceeded", {
+                        status: 403,
+                        statusText: "Forbidden",
+                        headers: {
+                            "X-RateLimit-Remaining": "0",
+                            "X-RateLimit-Reset": futureReset,
+                        },
+                    }),
+            }),
+        ).rejects.toThrow(
+            /GitHub API rate limit exceeded \(403, retry in \dm\)/,
+        );
+
+        await expect(
+            fetchStarredRepos({
+                token: "ghp_ok",
+                fetch: async () =>
+                    new Response("SSO required", {
+                        status: 403,
+                        statusText: "Forbidden",
+                        headers: { "X-RateLimit-Remaining": "4999" },
+                    }),
+            }),
+        ).rejects.toThrow("GitHub API error (403): Forbidden");
+    });
+
     test("CLI refresh clears cached session.json on GitHubApiError 401", async () => {
         tempDir = mkdtempSync(join(tmpdir(), "amulets-auth-401-"));
         process.env.XDG_CACHE_HOME = tempDir;
