@@ -264,7 +264,7 @@ describe("terminal-native theme palette", () => {
         expect(malformed.accent.toInts()).toEqual(RGBA.fromIndex(6).toInts());
     });
 
-    test("disables ANSI and RGB colors when NO_COLOR is non-empty", () => {
+    test("disables ANSI and RGB colors when NO_COLOR is non-empty or FORCE_COLOR=0", () => {
         const oscColors = {
             defaultForeground: "#e2e8f0",
             defaultBackground: "#101419",
@@ -282,6 +282,18 @@ describe("terminal-native theme palette", () => {
         expect(plain.chromeBg.a).toBe(0);
         expect(plain.rowBg.a).toBe(0);
         expect(plain.selectedBg.a).toBe(0);
+
+        const forcedOff = buildThemePalette(oscColors, { FORCE_COLOR: "0" });
+        expect(forcedOff.hasSurfaceTint).toBe(false);
+        expect(forcedOff.accent.intent).toBe("default");
+
+        // NO_COLOR takes precedence over FORCE_COLOR=1.
+        const noColorWins = buildThemePalette(oscColors, {
+            NO_COLOR: "1",
+            FORCE_COLOR: "1",
+        });
+        expect(noColorWins.hasSurfaceTint).toBe(false);
+        expect(noColorWins.accent.intent).toBe("default");
 
         // Empty NO_COLOR leaves colors enabled per no-color.org.
         const empty = buildThemePalette(oscColors, { NO_COLOR: "" });

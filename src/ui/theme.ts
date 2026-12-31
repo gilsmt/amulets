@@ -111,8 +111,11 @@ function pickSelectedBg(
 export function isNoColorEnabled(
     env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-    const value = env.NO_COLOR;
-    return value !== undefined && value !== "";
+    const noColor = env.NO_COLOR;
+    if (noColor !== undefined && noColor !== "") {
+        return true;
+    }
+    return env.FORCE_COLOR === "0";
 }
 
 // Use ANSI indexed slots (SGR 38;5;n) and default foreground (SGR 39) so colors match light and dark themes on the first frame.
