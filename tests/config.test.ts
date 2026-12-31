@@ -947,6 +947,53 @@ exec sleep 30
         }
     });
 
+    test("cloneRepo escalates to SIGKILL when a git process ignores SIGTERM", async () => {
+        if (process.platform === "win32") return;
+        const root = mkdtempSync(join(tmpdir(), "amulets-git-sigkill-"));
+        const binDir = join(root, "bin");
+        const cloneDir = join(root, "clones");
+        const shimPath = join(binDir, "git");
+        const prevPath = process.env.PATH;
+
+        mkdirSync(binDir, { recursive: true });
+        mkdirSync(cloneDir, { recursive: true });
+        writeFileSync(
+            shimPath,
+            `#!/bin/sh
+trap '' TERM
+for last; do :; done
+mkdir -p "$last"
+printf 'started\\n' >&2
+sleep 30
+`,
+            "utf8",
+        );
+        chmodSync(shimPath, 0o755);
+        process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+
+        const controller = new AbortController();
+        try {
+            await expect(
+                cloneRepo(
+                    makeRepo("acme", "stubborn"),
+                    { cloneDir, protocol: "https", shallow: false },
+                    () => controller.abort(),
+                    undefined,
+                    controller.signal,
+                ),
+            ).rejects.toThrow("Clone cancelled");
+            expect(existsSync(join(cloneDir, "acme"))).toBe(false);
+            expect(readdirSync(cloneDir)).toEqual([]);
+        } finally {
+            if (prevPath === undefined) {
+                delete process.env.PATH;
+            } else {
+                process.env.PATH = prevPath;
+            }
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     test("pullLocalRepo runs git pull --ff-only with sanitized env, auth header, and HEAD-based status", async () => {
         const root = mkdtempSync(join(tmpdir(), "amulets-git-pull-"));
         const binDir = join(root, "bin");

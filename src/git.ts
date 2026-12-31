@@ -189,21 +189,64 @@ function buildGitEnv(token?: string): Record<string, string | undefined> {
     return env;
 }
 
-function killGitProcess(proc: {
-    readonly pid: number;
-    readonly exitCode: number | null;
-    kill: () => void;
-}): void {
-    if (proc.exitCode !== null) return;
+const GIT_FORCE_KILL_AFTER_MS = 2_000;
+
+function signalGitProcess(
+    proc: {
+        readonly pid: number;
+        readonly exitCode: number | null;
+        kill: (signal?: NodeJS.Signals | number) => void;
+    },
+    sig: "SIGTERM" | "SIGKILL",
+): void {
     if (DETACH_GIT_TTY && proc.pid > 0) {
         try {
-            process.kill(-proc.pid, "SIGTERM");
+            process.kill(-proc.pid, sig);
             return;
         } catch {
             // Fall back to direct child kill if the process group already exited.
         }
     }
-    proc.kill();
+    if (proc.exitCode !== null) return;
+    try {
+        proc.kill(sig);
+    } catch {
+        // Process already exited.
+    }
+}
+
+function attachGitAbort(
+    proc: {
+        readonly pid: number;
+        readonly exitCode: number | null;
+        kill: (signal?: NodeJS.Signals | number) => void;
+    },
+    signal?: AbortSignal,
+    forceKillAfterMs = GIT_FORCE_KILL_AFTER_MS,
+): () => void {
+    if (!signal) return () => {};
+    let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+    const onAbort = () => {
+        signalGitProcess(proc, "SIGTERM");
+        if (forceKillTimer !== null) return;
+        forceKillTimer = setTimeout(() => {
+            forceKillTimer = null;
+            signalGitProcess(proc, "SIGKILL");
+        }, forceKillAfterMs);
+        forceKillTimer.unref();
+    };
+    if (signal.aborted) {
+        onAbort();
+    } else {
+        signal.addEventListener("abort", onAbort, { once: true });
+    }
+    return () => {
+        signal.removeEventListener("abort", onAbort);
+        if (forceKillTimer !== null) {
+            clearTimeout(forceKillTimer);
+            forceKillTimer = null;
+        }
+    };
 }
 
 async function readProgressStream(
@@ -565,8 +608,7 @@ export async function pullLocalRepo(
             env,
         },
     );
-    const onAbort = () => killGitProcess(proc);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const detachAbort = attachGitAbort(proc, signal);
 
     try {
         const [stdout, lastErrorLine] = await Promise.all([
@@ -592,7 +634,7 @@ export async function pullLocalRepo(
             ? "up-to-date"
             : "updated";
     } finally {
-        signal?.removeEventListener("abort", onAbort);
+        detachAbort();
     }
 }
 
@@ -661,8 +703,7 @@ export async function cloneRepo(
         detached: DETACH_GIT_TTY,
         env,
     });
-    const onAbort = () => killGitProcess(proc);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const detachAbort = attachGitAbort(proc, signal);
 
     let committed = false;
     try {
@@ -684,7 +725,7 @@ export async function cloneRepo(
         committed = true;
         return target;
     } finally {
-        signal?.removeEventListener("abort", onAbort);
+        detachAbort();
         if (!committed) {
             await cleanupStaging();
         }
