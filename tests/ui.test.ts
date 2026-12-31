@@ -286,6 +286,31 @@ describe("UI formatting", () => {
         expect(keycapRow).toContain(`${prefix}…`);
         expect(keycapRow).not.toContain(`${prefix}1…`);
     });
+
+    test("strips Unicode BiDi controls from remote text while preserving ZWJ emoji", () => {
+        const baseRepo = makeRepos(1)[0]!;
+        const row = styledTextString(
+            formatRow(
+                {
+                    ...baseRepo,
+                    language: "TS\u202E",
+                    description:
+                        "safe\u202Eevil\u2066iso \u{1F469}\u200D\u{1F4BB}",
+                },
+                {
+                    isSelected: false,
+                    isCloned: false,
+                    isBusy: false,
+                    width: 100,
+                    theme,
+                },
+            ),
+        );
+        expect(row).not.toContain("\u202E");
+        expect(row).not.toContain("\u2066");
+        expect(row).toContain("safeeviliso");
+        expect(row).toContain("\u{1F469}\u200D\u{1F4BB}");
+    });
 });
 
 describe("amulets TUI", () => {

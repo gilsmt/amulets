@@ -36,10 +36,15 @@ interface FormattedPromptBar {
     readonly placeholder: string;
 }
 
-function isControlChar(code: number): boolean {
+function isUnsafeTerminalChar(code: number): boolean {
     return (
         (code < 0x20 && (code < 0x09 || code > 0x0d)) ||
-        (code >= 0x7f && code <= 0x9f)
+        (code >= 0x7f && code <= 0x9f) ||
+        code === 0x061c ||
+        code === 0x200e ||
+        code === 0x200f ||
+        (code >= 0x202a && code <= 0x202e) ||
+        (code >= 0x2066 && code <= 0x2069)
     );
 }
 
@@ -69,7 +74,7 @@ function sanitizeRemoteText(str: string): string {
     const stripped = Bun.stripANSI(str);
     let out = "";
     for (let i = 0; i < stripped.length; i++) {
-        if (!isControlChar(stripped.charCodeAt(i))) {
+        if (!isUnsafeTerminalChar(stripped.charCodeAt(i))) {
             out += stripped[i]!;
         }
     }
