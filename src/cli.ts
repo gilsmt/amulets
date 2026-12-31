@@ -72,6 +72,7 @@ export interface CliDeps {
     readStdin: () => Promise<string>;
     isStdinTTY: boolean;
     isStdoutTTY: boolean;
+    isCI?: boolean;
     term?: string;
     writeStdout: (text: string) => void;
     writeStderr: (text: string) => void;
@@ -231,6 +232,16 @@ class DefaultCliDeps implements CliDeps {
 
     get isStdoutTTY(): boolean {
         return Boolean(process.stdout.isTTY);
+    }
+
+    get isCI(): boolean {
+        const value = process.env.CI?.trim().toLowerCase();
+        return (
+            value !== undefined &&
+            value !== "" &&
+            value !== "0" &&
+            value !== "false"
+        );
     }
 
     get term(): string | undefined {
@@ -996,7 +1007,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
 
     const wantsStarOutput = values.print || values.json;
     const isDumbTerm = deps.term?.trim().toLowerCase() === "dumb";
-    const isInteractive = deps.isStdinTTY && deps.isStdoutTTY && !isDumbTerm;
+    const isInteractive =
+        deps.isStdinTTY && deps.isStdoutTTY && !isDumbTerm && !deps.isCI;
 
     if (!wantsStarOutput && !isInteractive) {
         let interactiveFlag: string | null = null;
@@ -1026,9 +1038,12 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
             deps.writeStdout(`Clone directory set to ${shortenPath(dir)}.\n`);
             return 0;
         }
-        const reason = isDumbTerm
-            ? "Interactive TUI is not supported when TERM=dumb."
-            : "Interactive TUI requires a TTY.";
+        let reason = "Interactive TUI requires a TTY.";
+        if (isDumbTerm) {
+            reason = "Interactive TUI is not supported when TERM=dumb.";
+        } else if (deps.isCI) {
+            reason = "Interactive TUI is disabled in CI.";
+        }
         deps.writeStderr(
             `amulets: ${reason}\n  List stars:  amulets --print\n  JSON output: amulets --json\n  Clone repo:  amulets clone <owner/repo>\n  Help:        amulets --help\n`,
         );

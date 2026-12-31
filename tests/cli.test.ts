@@ -212,6 +212,15 @@ describe("CLI for agents", () => {
         expect(await runCli([], dumbTerm.deps)).toBe(1);
         expect(dumbTerm.launchedTui).toBe(false);
         expect(dumbTerm.stderr).toContain("TERM=dumb");
+
+        const ciTty = createMockCli({
+            isStdinTTY: true,
+            isStdoutTTY: true,
+            isCI: true,
+        });
+        expect(await runCli([], ciTty.deps)).toBe(1);
+        expect(ciTty.launchedTui).toBe(false);
+        expect(ciTty.stderr).toContain("disabled in CI");
     });
 
     test("saves --dir and exits cleanly without launching TUI in non-TTY", async () => {
