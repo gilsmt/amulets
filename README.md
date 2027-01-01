@@ -4,7 +4,7 @@ I've starred more projects than I'll ever get around to. If you're anything like
 
 amulets is a minimal TUI for browsing your GitHub starred projects, cloning the ones worth keeping, and opening them locally — ready for you to study, or for your agent to use as reference.
 
-![amulets running in Rex terminal](docs/screenshot.png)
+![amulets running in Rex terminal](screenshot.png)
 
 - **Built for big star lists**: scroll and filter across thousands of starred repositories without lag.
 - **Instant startup**: remembers your stars locally so reopening amulets feels immediate, and streams updates in as they load.

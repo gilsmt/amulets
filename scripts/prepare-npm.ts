@@ -254,8 +254,8 @@ copyFileSync(join(ROOT_DIR, "bin/amulets.js"), shimDest);
 chmodSync(shimDest, 0o755);
 // Rewrite the relative screenshot path so the image renders on npmjs.com.
 const readme = readFileSync(join(ROOT_DIR, "README.md"), "utf8").replace(
-    "](docs/screenshot.png)",
-    `](https://raw.githubusercontent.com/gilsmt/amulets/v${version}/docs/screenshot.png)`,
+    "](screenshot.png)",
+    `](https://raw.githubusercontent.com/gilsmt/amulets/v${version}/screenshot.png)`,
 );
 writeFileSync(join(mainDir, "README.md"), readme, "utf8");
 copyFileSync(join(ROOT_DIR, "LICENSE"), join(mainDir, "LICENSE"));
